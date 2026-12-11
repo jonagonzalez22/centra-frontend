@@ -50,6 +50,9 @@ import { ReceivedPaymentsPage } from '@/pages/store/received-payments/ReceivedPa
 import { ReportsSummaryPage } from '@/pages/store/reports/ReportsSummaryPage';
 import { FinancialIncidentsPage } from '@/pages/store/reports/FinancialIncidentsPage';
 import { VehiclesPage } from '@/pages/store/logistics/vehicles/VehiclesPage';
+import { BudgetsPage } from '@/pages/store/budgets/BudgetsPage';
+import { BudgetEditorPage } from '@/pages/store/budgets/BudgetEditorPage';
+import { BudgetDetailPage } from '@/pages/store/budgets/BudgetDetailPage';
 
 export const router = createBrowserRouter([
     // ── Raíz ─────────────────────────────────────────
@@ -407,6 +410,55 @@ export const router = createBrowserRouter([
                                     {
                                         path: 'ventas/pedidos/nuevo',
                                         element: <POSPage operationMode="orders" />,
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+
+                    {
+                        element: <FeatureRoute feature="budgets" />,
+                        children: [
+                            {
+                                element: (
+                                    <PermissionRoute
+                                        permission="budgets.view"
+                                        redirectTo="/tienda/dashboard"
+                                    />
+                                ),
+                                children: [
+                                    { path: 'ventas/presupuestos', element: <BudgetsPage /> },
+                                    {
+                                        path: 'ventas/presupuestos/:id',
+                                        element: <BudgetDetailPage />,
+                                    },
+                                ],
+                            },
+                            {
+                                element: (
+                                    <PermissionRoute
+                                        permission="budgets.create"
+                                        redirectTo="/tienda/ventas/presupuestos"
+                                    />
+                                ),
+                                children: [
+                                    {
+                                        path: 'ventas/presupuestos/nuevo',
+                                        element: <BudgetEditorPage />,
+                                    },
+                                ],
+                            },
+                            {
+                                element: (
+                                    <PermissionRoute
+                                        permission="budgets.update"
+                                        redirectTo="/tienda/ventas/presupuestos"
+                                    />
+                                ),
+                                children: [
+                                    {
+                                        path: 'ventas/presupuestos/:id/editar',
+                                        element: <BudgetEditorPage />,
                                     },
                                 ],
                             },

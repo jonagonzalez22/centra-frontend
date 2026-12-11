@@ -163,6 +163,14 @@ const menuItems: MenuItem[] = [
                 role: 'STORE_USER',
             },
             {
+                label: 'Presupuestos',
+                key: '/tienda/ventas/presupuestos',
+                context: 'store',
+                feature: 'budgets',
+                permission: 'budgets.view',
+                role: 'STORE_USER',
+            },
+            {
                 label: 'Historial de ventas',
                 key: '/tienda/ventas/historial',
                 context: 'store',

@@ -145,6 +145,19 @@ export const API_ENDPOINTS = {
             CANCEL_PENDING_DELIVERY: (id: string) =>
                 `/v1/store/operations/${id}/cancel-pending-delivery`,
         },
+        BUDGETS: {
+            URL: '/v1/store/budgets',
+            PREVIEW: '/v1/store/budgets/preview',
+            DETAIL: (id: string) => `/v1/store/budgets/${id}`,
+            REVISIONS: (id: string) => `/v1/store/budgets/${id}/revisions`,
+            REVISION: (id: string, revisionId: string) =>
+                `/v1/store/budgets/${id}/revisions/${revisionId}`,
+            ISSUE: (id: string) => `/v1/store/budgets/${id}/issue`,
+            REVISE: (id: string) => `/v1/store/budgets/${id}/revise`,
+            ABANDON: (id: string) => `/v1/store/budgets/${id}/abandon`,
+            CANCEL: (id: string) => `/v1/store/budgets/${id}/cancel`,
+            CUSTOMER: (id: string) => `/v1/store/budgets/${id}/customer`,
+        },
         LOGISTICS: {
             ROUTES: {
                 URL: '/v1/store/routes',

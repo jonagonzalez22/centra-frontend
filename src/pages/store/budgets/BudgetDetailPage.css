@@ -1,0 +1,33 @@
+.budget-detail-more-actions.ant-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.budget-detail-more-actions .ant-btn-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    line-height: 0;
+}
+
+.budget-detail-more-actions .ant-btn-icon svg {
+    display: block;
+}
+
+.budget-detail-actions-menu .ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled) {
+    color: #b91c1c !important;
+}
+
+.budget-detail-actions-menu .ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled):hover,
+.budget-detail-actions-menu .ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled):focus,
+.budget-detail-actions-menu .ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled).ant-dropdown-menu-item-active {
+    background: #fef2f2 !important;
+    color: #991b1b !important;
+}
+
+.budget-detail-actions-menu .ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled):active {
+    background: #fee2e2 !important;
+    color: #7f1d1d !important;
+}

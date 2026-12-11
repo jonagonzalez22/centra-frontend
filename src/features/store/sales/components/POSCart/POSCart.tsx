@@ -1,14 +1,23 @@
-import { Button, Empty, Select, Table, message } from 'antd';
-import { Trash2 } from 'lucide-react';
-import { useRef, useState } from 'react';
-import type { ColumnsType } from 'antd/es/table';
+import { Empty, Select, message } from 'antd';
+import { useState } from 'react';
+import { CommercialProductTable } from '@/components/CommercialProductTable';
 import { QuantityInput } from '@/components/QuantityInput';
 import { usePOSStore } from '../../stores/usePOSStore';
 import type { POSItem } from '../../interfaces/sale.interface';
 import { addDecimalStrings, compareDecimalStrings, formatQuantityWithUnit, isMultipleOfDecimalStrings, isPositiveDecimal } from '@/utils/quantity';
 import { formatDiscountPercentage } from '@/features/store/price-lists/types/priceList.types';
 import { formatCurrencyWithCents } from '@/utils/formatters';
-import './POSCart.css';
+import '@/components/CommercialProductTable/CommercialProductTable.css';
+
+type POSCartTableItem = Omit<POSItem, 'price' | 'subtotal'> & {
+  source: POSItem;
+  key: string;
+  unit: string;
+  price: string;
+  subtotal: string;
+  total: string;
+  discount?: string;
+};
 
 export const POSCart: React.FC = () => {
   const items = usePOSStore((s) => s.items);
@@ -17,7 +26,6 @@ export const POSCart: React.FC = () => {
   const priceLists = usePOSStore((s) => s.available_price_lists);
   const changeItemPriceList = usePOSStore((s) => s.changeItemPriceList);
   const [quantityInputs, setQuantityInputs] = useState<Record<string, string>>({});
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const changeQuantity = (item: POSItem, value: string | null) => {
     if (value === null) return;
@@ -124,159 +132,24 @@ export const POSCart: React.FC = () => {
     );
   }
 
-  const columns: ColumnsType<POSItem> = [
-    {
-      title: 'Producto',
-      dataIndex: 'name',
-      key: 'name',
-      render: (_, record) => (
-        <div>
-          <div className="font-medium text-sm">{record.name}</div>
-          <div className="text-xs text-gray-400">{record.sku}</div>
-          {record.discount_amount > 0 && (
-            <div className="text-xs text-emerald-700">Descuento: -{formatCurrencyWithCents(record.discount_amount)}</div>
-          )}
-        </div>
-      ),
-    },
-    {
-      title: 'Lista',
-      key: 'price_list',
-      width: 160,
-      responsive: ['md'],
-      render: (_, record) => priceListSelector(record),
-    },
-    {
-      title: 'Cant.',
-      dataIndex: 'quantity',
-      key: 'quantity',
-      width: 170,
-      render: (_, record) => {
-        return quantityInput(record, 'w-20 [&_.ant-input-number-input]:text-center', 'text-xs text-gray-500');
-      },
-    },
-    {
-      title: 'Precio',
-      dataIndex: 'price',
-      key: 'price',
-      width: 90,
-      align: 'right',
-      render: (_, record) => (
-        <span className="text-sm">
-          {formatCurrencyWithCents(Number(record.price))}
-        </span>
-      ),
-    },
-    {
-      title: 'Total',
-      dataIndex: 'subtotal',
-      key: 'subtotal',
-      width: 100,
-      align: 'right',
-      render: (_, record) => (
-        <span className="text-sm font-medium">
-          {formatCurrencyWithCents(Math.max(0, record.subtotal - record.discount_amount))}
-        </span>
-      ),
-    },
-    {
-      key: 'actions',
-      width: 44,
-      render: (_, record) => (
-        <Button
-          type="text"
-          danger
-          size="small"
-          aria-label={`Eliminar ${record.name}`}
-          icon={<Trash2 size={14} />}
-          onClick={() => removeItem(record.line_key)}
-        />
-      ),
-    },
-  ];
+  const tableItems: POSCartTableItem[] = items.map((item) => ({
+      ...item,
+      source: item,
+      key: item.line_key,
+      unit: item.stock_measurement_unit_symbol ?? '',
+      price: formatCurrencyWithCents(Number(item.price)),
+      subtotal: formatCurrencyWithCents(item.subtotal),
+      total: formatCurrencyWithCents(Math.max(0, item.subtotal - item.discount_amount)),
+      discount: item.discount_amount > 0 ? formatCurrencyWithCents(item.discount_amount) : undefined,
+    }));
 
-  const mobileCards = (
-    <div className="pos-cart-mobile space-y-3 md:hidden" data-testid="pos-cart-mobile">
-      {items.map((item) => {
-        const finalTotal = Math.max(0, item.subtotal - item.discount_amount);
-
-        return (
-          <article className="min-w-0 rounded-lg border border-gray-200 bg-white p-4" key={item.line_key}>
-            <header className="flex min-w-0 items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="m-0 break-words text-sm font-semibold text-gray-900">{item.name}</h3>
-                <p className="mt-1 break-all text-xs text-gray-500">{item.sku}</p>
-              </div>
-              <Button
-                type="text"
-                danger
-                size="small"
-                aria-label={`Eliminar ${item.name}`}
-                className="min-h-10 min-w-10 shrink-0"
-                icon={<Trash2 size={14} />}
-                onClick={() => removeItem(item.line_key)}
-              />
-            </header>
-
-            <div className="mt-4">
-              <label className="mb-1 block text-xs font-medium text-gray-600">Lista de precios</label>
-              {priceListSelector(item, 'w-full', 'middle')}
-            </div>
-
-            <div className="mt-4 flex min-w-0 items-center justify-center gap-3">
-              {quantityInput(
-                item,
-                'w-24 [&_.ant-input-number-input]:text-center',
-                'shrink-0 text-sm font-medium text-gray-600'
-              )}
-            </div>
-
-            <div className="mt-4 flex items-end justify-between gap-3 border-t border-gray-100 pt-3">
-              <div className="text-xs text-gray-500">
-                <div>Precio unitario</div>
-                <div className="mt-1 text-sm font-medium text-gray-800">
-                  {formatCurrencyWithCents(Number(item.price))}/{item.stock_measurement_unit_symbol}
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-xs text-gray-500">Subtotal</div>
-                <div className="mt-1 text-base font-semibold text-gray-900">
-                  {formatCurrencyWithCents(item.subtotal)}
-                </div>
-              </div>
-            </div>
-
-            {item.discount_amount > 0 && (
-              <div className="mt-2 flex items-center justify-between text-sm text-emerald-700">
-                <span>Descuento</span>
-                <span className="font-medium">-{formatCurrencyWithCents(item.discount_amount)}</span>
-              </div>
-            )}
-            {item.discount_amount > 0 && (
-              <div className="mt-2 flex items-center justify-between text-sm font-semibold text-gray-900">
-                <span>Total</span>
-                <span>{formatCurrencyWithCents(finalTotal)}</span>
-              </div>
-            )}
-          </article>
-        );
-      })}
-    </div>
-  );
-
-  return <>
-    {mobileCards}
-    <div ref={scrollContainerRef} className="pos-cart-scroll hidden min-h-0 md:block lg:h-full lg:flex-1" data-testid="pos-cart-desktop">
-      <Table
-        className="pos-cart-table"
-        columns={columns}
-        dataSource={items}
-        rowKey="line_key"
-        pagination={false}
-        size="small"
-        scroll={{ x: 'max-content' }}
-        sticky={{ getContainer: () => scrollContainerRef.current ?? document.body }}
-      />
-    </div>
-  </>;
+  return <CommercialProductTable<POSCartTableItem>
+    items={tableItems}
+    renderPriceList={(item, className, size) => priceListSelector(item.source, className, size)}
+    renderQuantity={(item, className, unitClassName) => quantityInput(item.source, className, unitClassName)}
+    onRemove={(item) => removeItem(item.source.line_key)}
+    desktopTestId="pos-cart-desktop"
+    mobileTestId="pos-cart-mobile"
+    verticalScroll
+  />;
 };
