@@ -32,6 +32,7 @@ import {
     isPositiveDecimal,
 } from '@/utils/quantity';
 import { formatCurrencyWithCents } from '@/utils/formatters';
+import { generateUuidV4 } from '@/utils/uuid';
 
 type Line = BudgetItemInput & {
     key: string;
@@ -236,7 +237,7 @@ export const BudgetEditorPage = () => {
         setLines((current) => [
             ...current,
             {
-                key: crypto.randomUUID(),
+                key: generateUuidV4(),
                 product_id: product.id,
                 quantity: product.sale_quantity_step,
                 price_list_id: selectedPriceListId,
