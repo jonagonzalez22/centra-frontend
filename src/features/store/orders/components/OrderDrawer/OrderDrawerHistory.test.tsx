@@ -241,6 +241,47 @@ describe('OrderDrawerHistory', () => {
         expect(screen.getByText('Solicitud del cliente')).toBeInTheDocument();
     });
 
+    test('renders an item edit with commercial before and after values', async () => {
+        const user = userEvent.setup();
+        render(
+            <OrderDrawerHistory
+                loading={false}
+                history={[
+                    entry({
+                        type: 'order_item_quantity_changed',
+                        title: 'Cantidad de producto modificada',
+                        description: 'La cantidad de Jabón Ariel x 1 L cambió de 6,5 L a 7 L.',
+                        details: {
+                            item_changes: [
+                                {
+                                    previous: {
+                                        operation_item_id: 'line-1', product_id: 'product-1', product_name: 'Jabón Ariel x 1 L',
+                                        measurement_unit_code: 'l', measurement_unit_symbol: 'L', price_list_id: null, price_list_name: null,
+                                        quantity: '6.5000', unit_price: '2000.00', discount_percentage: '8.50', discount_amount: '1105.00',
+                                        tax_amount: '0.00', subtotal: '12000.00', total: '12000.00',
+                                    },
+                                    new: {
+                                        operation_item_id: 'line-1', product_id: 'product-1', product_name: 'Jabón Ariel x 1 L',
+                                        measurement_unit_code: 'l', measurement_unit_symbol: 'L', price_list_id: null, price_list_name: null,
+                                        quantity: '7.0000', unit_price: '2000.00', discount_percentage: '10.00', discount_amount: '1400.00',
+                                        tax_amount: '0.00', subtotal: '14000.00', total: '14000.00',
+                                    },
+                                },
+                            ],
+                        },
+                    }),
+                ]}
+            />
+        );
+
+        expect(screen.getByText('La cantidad de Jabón Ariel x 1 L cambió de 6,5 L a 7 L.')).toBeInTheDocument();
+        await user.click(screen.getByText('Ver detalle'));
+        expect(screen.getByText('Cantidad: 6,5 L → 7 L')).toBeInTheDocument();
+        expect(screen.getByText('Descuento: 8,5 % → 10 %')).toBeInTheDocument();
+        expect(screen.getByText('Importe: $ 12.000,00 → $ 14.000,00')).toBeInTheDocument();
+        expect(screen.queryByText(/Precio unitario:/)).not.toBeInTheDocument();
+    });
+
     test('renders the empty fallback when history is empty', () => {
         render(<OrderDrawerHistory loading={false} history={[]} />);
 

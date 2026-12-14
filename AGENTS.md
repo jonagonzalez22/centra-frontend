@@ -1,5 +1,10 @@
 # AGENTS.md
 
+## Skills institucionales
+
+- Consultá `../.agents/skills/centra-frontend-ux/SKILL.md` al crear, modificar o revisar una interfaz; inspeccioná primero patrones reales comparables.
+- Consultá `../.agents/skills/centra-clean-architecture/SKILL.md` al cambiar lógica, servicios, componentes, contratos o responsabilidades. En frontend con presentación y lógica, aplicá ambas.
+
 ## Commands
 
 ```bash

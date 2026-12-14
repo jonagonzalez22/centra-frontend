@@ -1,10 +1,12 @@
 import { Collapse, Descriptions, Empty, Spin, Timeline } from 'antd';
 import Table from '@/components/Table/Table';
 import Tag from '@/components/Tag/Tag';
+import { formatDiscountPercentage } from '@/features/store/price-lists/types/priceList.types';
 import { formatCurrencyWithCents, formatDate, formatDateShort } from '@/utils/formatters';
 import { formatQuantityForDisplay, formatQuantityWithUnit } from '@/utils/quantity';
 import type {
     OrderHistoryDetails,
+    OrderHistoryItemChange,
     OrderHistoryDiscrepancy,
     OrderHistoryEntry,
     OrderHistoryItem,
@@ -186,11 +188,83 @@ const CommercialDetails = ({ details }: { details: OrderHistoryDetails }) => (
     </Descriptions>
 );
 
+const CommercialItemChanges = ({ changes }: { changes: OrderHistoryItemChange[] }) => (
+    <div className="space-y-3 text-sm">
+        {changes.map((change, index) => {
+            const previous = change.previous;
+            const current = change.new;
+            const item = current ?? previous;
+            if (!item) return null;
+
+            const quantity = (snapshot: typeof item) =>
+                formatQuantityWithUnit(snapshot.quantity, snapshot.measurement_unit_symbol);
+            const money = (value: string) => formatCurrencyWithCents(Number(value));
+            const percentage = (value: string) => `${formatDiscountPercentage(value).replace('%', '')} %`;
+            const changed = (field: keyof typeof item) =>
+                !previous || !current || previous[field] !== current[field];
+            const singleValue = <T,>(value: T, formatter: (input: T) => string) => formatter(value);
+            const transition = <T,>(before: T, after: T, formatter: (input: T) => string) =>
+                `${formatter(before)} → ${formatter(after)}`;
+
+            return (
+                <div key={item.operation_item_id ?? index} className="space-y-1">
+                    <div className="font-medium">{item.product_name || 'Producto'}</div>
+                    {changed('quantity') && (
+                        <div>
+                            {previous && current
+                                ? `Cantidad: ${transition(previous, current, quantity)}`
+                                : `${current ? 'Cantidad agregada' : 'Cantidad eliminada'}: ${singleValue(item, quantity)}`}
+                        </div>
+                    )}
+                    {changed('price_list_name') && (
+                        <div>
+                            {previous && current
+                                ? `Lista de precios: ${previous.price_list_name ?? 'Común'} → ${current.price_list_name ?? 'Común'}`
+                                : `Lista de precios: ${item.price_list_name ?? 'Común'}`}
+                        </div>
+                    )}
+                    {changed('unit_price') && (
+                        <div>
+                            {previous && current
+                                ? `Precio unitario: ${transition(previous.unit_price, current.unit_price, money)}`
+                                : `Precio unitario: ${singleValue(item.unit_price, money)}`}
+                        </div>
+                    )}
+                    {changed('discount_percentage') && (
+                        <div>
+                            {previous && current
+                                ? `Descuento: ${transition(previous.discount_percentage, current.discount_percentage, percentage)}`
+                                : `Descuento: ${singleValue(item.discount_percentage, percentage)}`}
+                        </div>
+                    )}
+                    {changed('tax_amount') && (
+                        <div>
+                            {previous && current
+                                ? `Impuesto: ${transition(previous.tax_amount, current.tax_amount, money)}`
+                                : `Impuesto: ${singleValue(item.tax_amount, money)}`}
+                        </div>
+                    )}
+                    {changed('total') && (
+                        <div>
+                            {previous && current
+                                ? `Importe: ${transition(previous.total, current.total, money)}`
+                                : `Importe: ${singleValue(item.total, money)}`}
+                        </div>
+                    )}
+                    {change.created_line_id && <div className="text-gray-500">Se creó una línea por el snapshot físico vigente.</div>}
+                    {change.merged_into_line_id && <div className="text-gray-500">La línea se integró con otra de las mismas condiciones comerciales.</div>}
+                </div>
+            );
+        })}
+    </div>
+);
+
 const EventDetails = ({ event }: { event: OrderHistoryEntry }) => {
     if (!event.details) return null;
 
     const isDelivery = (event.details.items?.length ?? 0) > 0;
     const isRemainingCancellation = event.type === 'remaining_delivery_cancelled';
+    const itemChanges = event.details.item_changes ?? [];
 
     if (
         (event.type === 'payment_registered' || event.type === 'payment_reversed') &&
@@ -234,6 +308,8 @@ const EventDetails = ({ event }: { event: OrderHistoryEntry }) => {
                                 </div>
                             ))}
                         </div>
+                    ) : itemChanges.length > 0 ? (
+                        <CommercialItemChanges changes={itemChanges} />
                     ) : isDelivery ? (
                         <DeliveryDetails details={event.details} />
                     ) : (

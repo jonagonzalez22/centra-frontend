@@ -152,6 +152,30 @@ export interface OrderHistoryItem {
     pending_quantity?: DecimalString;
 }
 
+export interface OrderHistoryCommercialSnapshot {
+    operation_item_id: string;
+    product_id: string;
+    product_name: string | null;
+    measurement_unit_code: string | null;
+    measurement_unit_symbol: string | null;
+    price_list_id: string | null;
+    price_list_name: string | null;
+    quantity: DecimalString;
+    unit_price: DecimalString;
+    discount_percentage: DecimalString;
+    discount_amount: DecimalString;
+    tax_amount: DecimalString;
+    subtotal: DecimalString;
+    total: DecimalString;
+}
+
+export interface OrderHistoryItemChange {
+    previous: OrderHistoryCommercialSnapshot | null;
+    new: OrderHistoryCommercialSnapshot | null;
+    created_line_id?: string | null;
+    merged_into_line_id?: string | null;
+}
+
 export interface OrderHistoryDetails {
     driver?: OrderHistoryUser | null;
     reconciled_by?: OrderHistoryUser | null;
@@ -161,6 +185,7 @@ export interface OrderHistoryDetails {
         completed_at: string | null;
     };
     items?: OrderHistoryItem[];
+    item_changes?: OrderHistoryItemChange[] | null;
     previous_date?: string | null;
     new_date?: string | null;
     previous_status?: string | null;

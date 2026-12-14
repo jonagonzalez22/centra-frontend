@@ -157,6 +157,7 @@ export const API_ENDPOINTS = {
             ABANDON: (id: string) => `/v1/store/budgets/${id}/abandon`,
             CANCEL: (id: string) => `/v1/store/budgets/${id}/cancel`,
             CUSTOMER: (id: string) => `/v1/store/budgets/${id}/customer`,
+            CONVERT: (id: string) => `/v1/store/budgets/${id}/convert`,
         },
         LOGISTICS: {
             ROUTES: {

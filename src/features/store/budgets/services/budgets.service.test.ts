@@ -58,3 +58,15 @@ test('requests a non-persistent economic preview with the editor payload', async
         items: [{ product_id: 'product-1', quantity: '1.2500' }],
     });
 });
+
+test('converts a budget with delivery date only', async () => {
+    mockApi.post.mockResolvedValue({
+        data: { status: 'success', data: { order_id: 'order-1', already_converted: false } },
+    });
+
+    await BudgetsService.convert('budget-1', '2026-12-31');
+
+    expect(mockApi.post).toHaveBeenCalledWith('/v1/store/budgets/budget-1/convert', {
+        requested_delivery_date: '2026-12-31',
+    });
+});

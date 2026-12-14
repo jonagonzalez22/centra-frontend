@@ -3,6 +3,7 @@ import { API_ENDPOINTS } from '@/constants/api/endpoints';
 import type { ApiListResponse } from '@/interfaces/ApiListResponse.interface';
 import type {
     Budget,
+    BudgetConversionResponse,
     BudgetFilters,
     BudgetInput,
     BudgetListResponse,
@@ -40,4 +41,11 @@ export const BudgetsService = {
         unwrap(await api.post(API_ENDPOINTS.STORE.BUDGETS.CANCEL(id))),
     associateCustomer: async (id: string, customer_id: string): Promise<Budget> =>
         unwrap(await api.patch(API_ENDPOINTS.STORE.BUDGETS.CUSTOMER(id), { customer_id })),
+    convert: async (
+        id: string,
+        requested_delivery_date: string
+    ): Promise<BudgetConversionResponse> =>
+        unwrap(
+            await api.post(API_ENDPOINTS.STORE.BUDGETS.CONVERT(id), { requested_delivery_date })
+        ),
 };

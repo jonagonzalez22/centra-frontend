@@ -1,11 +1,12 @@
 import { Modal as AntModal } from 'antd';
 import type { ModalProps as AntModalProps } from 'antd';
+import type { ReactNode } from 'react';
 
 export interface ModalProps {
     open: boolean;
     onClose: () => void;
-    title: string;
-    children: React.ReactNode;
+    title: ReactNode;
+    children: ReactNode;
     width?: AntModalProps['width'];
     footer?: React.ReactNode | null;
     loading?: boolean;

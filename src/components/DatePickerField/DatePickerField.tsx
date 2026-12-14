@@ -1,5 +1,6 @@
 import React from 'react';
 import { Form, DatePicker } from 'antd';
+import type { DatePickerProps } from 'antd';
 import type { Rule } from 'antd/es/form';
 
 export interface DatePickerFieldProps {
@@ -9,12 +10,15 @@ export interface DatePickerFieldProps {
     placeholder?: string;
     allowClear?: boolean;
     disabled?: boolean;
+    disabledDate?: DatePickerProps['disabledDate'];
+    format?: DatePickerProps['format'];
 }
 
 const DatePickerField: React.FC<DatePickerFieldProps> = ({
     name,
     label,
     rules,
+    format = 'YYYY-MM-DD',
     ...datePickerProps
 }) => {
     return (
@@ -24,7 +28,7 @@ const DatePickerField: React.FC<DatePickerFieldProps> = ({
             rules={rules}
             labelCol={{ style: { paddingBottom: 1 } }}
         >
-            <DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" {...datePickerProps} />
+            <DatePicker style={{ width: '100%' }} format={format} {...datePickerProps} />
         </Form.Item>
     );
 };

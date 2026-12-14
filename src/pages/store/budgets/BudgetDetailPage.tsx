@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircleOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, ExclamationCircleOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import {
     Alert,
     Breadcrumb,
@@ -9,7 +9,8 @@ import {
     Descriptions,
     Dropdown,
     Empty,
-    Modal,
+    Form,
+    Modal as AntModal,
     Pagination,
     Spin,
     Table,
@@ -19,8 +20,11 @@ import {
 } from 'antd';
 import { MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import dayjs, { type Dayjs } from 'dayjs';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '@/components/Button';
+import CentraModal from '@/components/Modal/Modal';
+import DatePickerField from '@/components/DatePickerField/DatePickerField';
 import { CENTRA_TOKENS } from '@/design-system/tokens';
 import { BudgetsService } from '@/features/store/budgets/services/budgets.service';
 import type { ApiError } from '@/interfaces/ApiErrors.interface';
@@ -34,8 +38,13 @@ import {
     revisionStatusLabel,
 } from '@/features/store/budgets/utils/budgetPresentation';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useAuthStore } from '@/store/useAuthStore.store';
 import { formatCurrencyWithCents, formatDate, formatDateShort } from '@/utils/formatters';
 import { formatQuantityWithUnit } from '@/utils/quantity';
+import {
+    createBudgetPdf,
+    downloadBudgetPdf,
+} from '@/features/store/budgets/documents/budgetPdf.service';
 import './BudgetDetailPage.css';
 
 const money = (value: string) => formatCurrencyWithCents(Number(value));
@@ -43,8 +52,17 @@ const recipient = (revision: Pick<BudgetRevision, 'recipient'>) =>
     revision.recipient.display_name_snapshot ??
     revision.recipient.occasional_name ??
     'Sin destinatario';
-const versionLabel = (version: Pick<BudgetRevision, 'revision_number' | 'status' | 'is_current'>) =>
-    `Versión ${version.revision_number} · ${version.status === 'issued' && version.is_current ? 'Vigente' : revisionStatusLabel(version.status)}`;
+const versionLabel = (
+    version: Pick<BudgetRevision, 'revision_number' | 'status' | 'is_current'>,
+    converted = false
+) =>
+    `Versión ${version.revision_number} · ${
+        converted
+            ? 'Convertida'
+            : version.status === 'issued' && version.is_current
+              ? 'Vigente'
+              : revisionStatusLabel(version.status)
+    }`;
 const versionTagColor = (version: Pick<BudgetRevision, 'status' | 'is_current'>) =>
     version.status === 'issued' && version.is_current
         ? 'green'
@@ -94,18 +112,47 @@ const issueErrorMessage = (error: unknown, draft: BudgetRevision | null) => {
     return 'No fue posible completar la acción.';
 };
 
+type ConversionForm = { requested_delivery_date: Dayjs };
+
+const conversionErrorMessage = (error: unknown) => {
+    const apiError = error as ApiError;
+    if (apiError.errors?.items?.some((item) => /stock insuficiente/i.test(item))) {
+        return 'No hay stock suficiente para convertir este presupuesto.';
+    }
+    if (apiError.errors?.revision) {
+        return 'Hay una versión en preparación. Emitila o descartala antes de convertir.';
+    }
+    if (apiError.errors?.customer_id) {
+        return 'Este presupuesto tiene un destinatario ocasional y no puede convertirse en pedido. Registrá al cliente desde el módulo de Clientes y prepará un presupuesto asociado a él.';
+    }
+    return apiError.message || 'No fue posible convertir el presupuesto. Intentá nuevamente.';
+};
+
 export const BudgetDetailPage = () => {
     const { id } = useParams();
     const navigate = useNavigate();
     const client = useQueryClient();
     const { can } = usePermissions();
+    const user = useAuthStore((state) => state.user);
+    const store = user?.store;
     const [historyPage, setHistoryPage] = useState(1);
     const [selectedVersionId, setSelectedVersionId] = useState<string>();
+    const [downloadingPdf, setDownloadingPdf] = useState(false);
+    const [conversionOpen, setConversionOpen] = useState(false);
+    const [conversionError, setConversionError] = useState<string>();
+    const [conversionResult, setConversionResult] = useState<{
+        orderId: string;
+        orderNumber: string;
+        alreadyConverted: boolean;
+    }>();
+    const [conversionRevisionId, setConversionRevisionId] = useState<string>();
+    const [occasionalCustomerOpen, setOccasionalCustomerOpen] = useState(false);
+    const [conversionForm] = Form.useForm<ConversionForm>();
+    const pdfDownloadInProgress = useRef(false);
     const versionHeadingRef = useRef<HTMLDivElement>(null);
-    const [issueModal, issueModalContextHolder] = Modal.useModal();
-    const [discardModal, discardModalContextHolder] = Modal.useModal();
+    const [issueModal, issueModalContextHolder] = AntModal.useModal();
+    const [discardModal, discardModalContextHolder] = AntModal.useModal();
     useEffect(() => {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- a route change must discard local version context.
         setHistoryPage(1);
         setSelectedVersionId(undefined);
     }, [id]);
@@ -164,14 +211,145 @@ export const BudgetDetailPage = () => {
         });
         return () => cancelAnimationFrame(frame);
     }, [historicalDetailQuery.data, isHistoricalSelection]);
+    const conversion = useMutation({
+        mutationFn: async (requestedDeliveryDate: string) => {
+            const refreshed = await query.refetch();
+            const current = refreshed.data?.current_revision;
+            if (
+                !refreshed.data?.available_actions.convert ||
+                current?.id !== conversionRevisionId ||
+                current?.status !== 'issued'
+            ) {
+                client.setQueryData(['budget', id], refreshed.data);
+                throw new Error(
+                    'El presupuesto cambió mientras preparabas la conversión. Revisalo e intentá nuevamente.'
+                );
+            }
+            return BudgetsService.convert(id!, requestedDeliveryDate);
+        },
+        onSuccess: (response) => {
+            client.setQueryData(['budget', id], response.budget);
+            client.invalidateQueries({ queryKey: ['budgets'] });
+            setConversionError(undefined);
+            setConversionResult({
+                orderId: response.order_id,
+                orderNumber: response.order_number,
+                alreadyConverted: response.already_converted,
+            });
+        },
+        onError: (error) => setConversionError(conversionErrorMessage(error)),
+    });
     if (query.isLoading) return <Spin />;
     if (!budget) return <Alert type="error" message="Presupuesto no encontrado." />;
     const displayed = isHistoricalSelection
         ? historicalDetailQuery.data
         : (selectedOperational ?? draft ?? issued ?? budget.current_revision);
+    const isConvertedDisplayedRevision = Boolean(
+        budget.status === 'converted' &&
+            displayed?.id === budget.converted_revision?.id
+    );
     const isNewVersion = Boolean(draft && draft.revision_number > 1);
+    const canDownloadPdf =
+        Boolean(displayed) &&
+        (displayed?.status === 'issued' || displayed?.status === 'superseded') &&
+        can('budgets.view') &&
+        can('budgets.print');
+    const canDiscoverConversion =
+        budget.status === 'issued' &&
+        !isHistoricalSelection &&
+        can('budgets.convert') &&
+        can('orders.create') &&
+        (user?.features?.some((feature) => feature.code === 'budgets') ?? false) &&
+        (user?.features?.some((feature) => feature.code === 'orders') ?? false);
+    const convertedOrder =
+        budget.status === 'converted' && budget.conversion_type === 'order'
+            ? budget.converted_order ?? null
+            : null;
+    const canOpenConvertedOrder =
+        Boolean(convertedOrder) &&
+        can('orders.view') &&
+        can('orders.edit') &&
+        (user?.features?.some((feature) => feature.code === 'orders') ?? false);
+    const conversionImpediment = draft
+        ? 'draft'
+        : issued?.is_expired
+          ? 'expired'
+          : !issued?.recipient.customer_id
+            ? 'customer'
+            : null;
+    const openConversion = () => {
+        if (conversionImpediment === 'customer') {
+            setOccasionalCustomerOpen(true);
+            return;
+        }
+        if (conversionImpediment === 'expired') {
+            const canRevise = Boolean(budget.available_actions.revise) && can('budgets.update');
+            AntModal.confirm({
+                title: 'El presupuesto está vencido',
+                content:
+                    'Para convertirlo en un pedido, necesitás crear y emitir una nueva versión con una fecha de validez vigente.' +
+                    (!issued?.recipient.customer_id
+                        ? ' Además, esa nueva versión debe tener un cliente registrado asociado.'
+                        : ''),
+                okText: canRevise ? 'Crear nueva versión' : 'Cerrar',
+                cancelText: canRevise ? 'Cerrar' : undefined,
+                onOk: canRevise
+                    ? async () => {
+                          await mutate.mutateAsync('revise');
+                          navigate(`/tienda/ventas/presupuestos/${id}/editar`);
+                      }
+                    : undefined,
+            });
+            return;
+        }
+        if (conversionImpediment === 'draft') {
+            const canEditDraft =
+                Boolean(budget.available_actions.update_draft) && can('budgets.update');
+            AntModal.confirm({
+                title: 'Hay una versión en preparación',
+                content:
+                    'Antes de convertir este presupuesto, tenés que emitir o descartar la nueva versión.' +
+                    (issued?.is_expired
+                        ? ' La versión emitida anterior también está vencida.'
+                        : '') +
+                    (!issued?.recipient.customer_id
+                        ? ' También necesitás registrar al cliente desde el módulo de Clientes y preparar un presupuesto asociado a él.'
+                        : ''),
+                okText: canEditDraft ? 'Ver versión en preparación' : 'Cerrar',
+                cancelText: canEditDraft ? 'Cerrar' : undefined,
+                onOk: canEditDraft
+                    ? () => navigate(`/tienda/ventas/presupuestos/${id}/editar`)
+                    : undefined,
+            });
+            return;
+        }
+        setConversionError(undefined);
+        setConversionResult(undefined);
+        setConversionRevisionId(issued?.id);
+        conversionForm.resetFields();
+        setConversionOpen(true);
+    };
+    const downloadPdf = async () => {
+        if (!displayed || !canDownloadPdf || pdfDownloadInProgress.current) return;
+
+        pdfDownloadInProgress.current = true;
+        setDownloadingPdf(true);
+        try {
+            const pdf = await createBudgetPdf({
+                budget: { budget_number: budget.budget_number, status: budget.status },
+                revision: displayed,
+                store: { name: store?.name ?? null },
+            });
+            downloadBudgetPdf(pdf, budget.budget_number, displayed.revision_number);
+        } catch {
+            message.error('No se pudo generar el PDF del presupuesto. Intentá nuevamente.');
+        } finally {
+            pdfDownloadInProgress.current = false;
+            setDownloadingPdf(false);
+        }
+    };
     const confirm = (action: 'issue' | 'abandon' | 'cancel', title: string, content: string) =>
-        (action === 'issue' ? issueModal : action === 'abandon' ? discardModal : Modal).confirm({
+        (action === 'issue' ? issueModal : action === 'abandon' ? discardModal : AntModal).confirm({
             title,
             content,
             icon: <ExclamationCircleOutlined />,
@@ -217,6 +395,161 @@ export const BudgetDetailPage = () => {
         <div className="flex flex-col gap-5">
             {issueModalContextHolder}
             {discardModalContextHolder}
+            <CentraModal
+                open={occasionalCustomerOpen}
+                onClose={() => setOccasionalCustomerOpen(false)}
+                title={
+                    <span className="flex min-w-0 items-start gap-2 leading-6">
+                        <span className="flex h-6 w-4 shrink-0 items-center justify-center">
+                            <InfoCircleOutlined
+                                aria-hidden="true"
+                                style={{ color: CENTRA_TOKENS.colorPrimary }}
+                            />
+                        </span>
+                        <span>Se requiere un cliente registrado</span>
+                    </span>
+                }
+                width={500}
+                footer={
+                    <div className="flex justify-end">
+                        <Button
+                            variant="primary"
+                            label="Cerrar"
+                            action={() => setOccasionalCustomerOpen(false)}
+                        />
+                    </div>
+                }
+            >
+                <div className="flex flex-col gap-3 text-sm leading-5 text-gray-600">
+                    <p className="m-0">
+                        Este presupuesto tiene un destinatario ocasional y no puede convertirse en
+                        pedido.
+                    </p>
+                    <p className="m-0">
+                        Para continuar, registrá al cliente desde el módulo de Clientes y prepará un
+                        presupuesto asociado a él.
+                    </p>
+                </div>
+            </CentraModal>
+            <AntModal
+                open={conversionOpen}
+                title={
+                    conversionResult
+                        ? conversionResult.alreadyConverted
+                            ? 'Este presupuesto ya fue convertido a pedido'
+                            : 'Pedido creado correctamente'
+                        : 'Convertir a pedido'
+                }
+                width={560}
+                destroyOnHidden
+                mask={{ closable: !conversion.isPending }}
+                keyboard={!conversion.isPending}
+                closable={!conversion.isPending}
+                onCancel={() => !conversion.isPending && setConversionOpen(false)}
+                footer={
+                    conversionResult ? (
+                        <div className="flex flex-wrap justify-end gap-2">
+                            {can('orders.view') && can('orders.edit') && (
+                                <Button
+                                    variant="primary"
+                                    label="Abrir pedido"
+                                    action={() =>
+                                        navigate(
+                                            `/tienda/ventas/pedidos/${conversionResult.orderId}/editar`
+                                        )
+                                    }
+                                />
+                            )}
+                            <Button
+                                variant="default"
+                                label="Volver al presupuesto"
+                                action={() => setConversionOpen(false)}
+                            />
+                        </div>
+                    ) : (
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <Button
+                                variant="default"
+                                label="Cancelar"
+                                disabled={conversion.isPending}
+                                action={() => setConversionOpen(false)}
+                            />
+                            <Button
+                                variant="primary"
+                                label="Confirmar conversión"
+                                loading={conversion.isPending}
+                                disabled={conversion.isPending}
+                                action={() => conversionForm.submit()}
+                            />
+                        </div>
+                    )
+                }
+            >
+                {conversionOpen && conversionResult ? (
+                    <p className="m-0 text-base">
+                        Pedido <strong>{conversionResult.orderNumber}</strong>
+                    </p>
+                ) : conversionOpen ? (
+                    <>
+                        <p className="mb-4 text-sm text-gray-500">
+                            {budget.budget_number} · Versión {issued?.revision_number}
+                        </p>
+                        <Descriptions column={1} size="small" className="mb-4">
+                            <Descriptions.Item label="Cliente">
+                                {recipient(issued!)}
+                            </Descriptions.Item>
+                            <Descriptions.Item label="Productos">
+                                {issued?.items.length}
+                            </Descriptions.Item>
+                            <Descriptions.Item label="Total presupuestado">
+                                <span className="text-base font-semibold tabular-nums text-centra-primary">
+                                    {issued ? money(issued.total) : '—'}
+                                </span>
+                            </Descriptions.Item>
+                        </Descriptions>
+                        {conversionError && (
+                            <Alert className="mb-4" type="error" showIcon title={conversionError} />
+                        )}
+                        <Form
+                            form={conversionForm}
+                            layout="vertical"
+                            onFinish={({ requested_delivery_date }) =>
+                                conversion.mutate(requested_delivery_date.format('YYYY-MM-DD'))
+                            }
+                        >
+                            <DatePickerField
+                                name="requested_delivery_date"
+                                label="Fecha de entrega solicitada"
+                                placeholder="Seleccioná una fecha"
+                                format="DD/MM/YYYY"
+                                disabled={conversion.isPending}
+                                disabledDate={(date) => date.isBefore(dayjs().startOf('day'))}
+                                rules={[
+                                    {
+                                        required: true,
+                                        message: 'Seleccioná una fecha de entrega.',
+                                    },
+                                ]}
+                            />
+                        </Form>
+                        <div
+                            role="note"
+                            className="flex items-start gap-2 px-3 py-2 text-sm leading-5 text-gray-600"
+                            style={{
+                                backgroundColor: CENTRA_TOKENS.colorSurface,
+                                borderRadius: CENTRA_TOKENS.borderRadius,
+                            }}
+                        >
+                            <InfoCircleOutlined
+                                aria-hidden="true"
+                                className="mt-0.5 shrink-0"
+                                style={{ color: CENTRA_TOKENS.colorPrimary }}
+                            />
+                            <span>Se mantendrán los importes acordados. El stock se verificará al confirmar.</span>
+                        </div>
+                    </>
+                ) : null}
+            </AntModal>
             <div className="flex flex-wrap justify-between gap-3">
                 <div>
                     <Breadcrumb
@@ -243,82 +576,145 @@ export const BudgetDetailPage = () => {
                         </Tag>
                     </p>
                 </div>
-                {!isHistoricalSelection && (
-                    <div className="flex flex-wrap gap-2">
-                        {budget.available_actions.update_draft && can('budgets.update') && (
+                <div className="flex flex-wrap gap-2">
+                    {!isHistoricalSelection && (
+                        <>
+                            {canDiscoverConversion && (
+                                <Button
+                                    variant="primary"
+                                    label="Convertir a pedido"
+                                    action={openConversion}
+                                />
+                            )}
+                            {budget.available_actions.update_draft && can('budgets.update') && (
+                                <Button
+                                    variant="default"
+                                    label={
+                                        isNewVersion ? 'Editar nueva versión' : 'Editar borrador'
+                                    }
+                                    action={() =>
+                                        navigate(`/tienda/ventas/presupuestos/${id}/editar`)
+                                    }
+                                />
+                            )}
+                            {budget.available_actions.issue && can('budgets.issue') && (
+                                <Button
+                                    variant="primary"
+                                    loading={mutate.isPending}
+                                    action={() =>
+                                        confirm(
+                                            'issue',
+                                            isNewVersion
+                                                ? '¿Emitir nueva versión?'
+                                                : '¿Emitir presupuesto?',
+                                            isNewVersion
+                                                ? `Se emitirá una nueva versión del presupuesto ${budget.budget_number}. Esta nueva versión reemplazará comercialmente a la anterior. La versión anterior permanecerá registrada para trazabilidad.`
+                                                : `Se emitirá el presupuesto ${budget.budget_number}. Una vez emitido, no podrás editar esta versión directamente. Si necesitás realizar cambios, podrás crear una nueva versión.`
+                                        )
+                                    }
+                                    label={
+                                        isNewVersion ? 'Emitir nueva versión' : 'Emitir presupuesto'
+                                    }
+                                />
+                            )}
+                            {budget.available_actions.revise && can('budgets.update') && (
+                                <Button
+                                    variant="default"
+                                    label="Crear nueva versión"
+                                    loading={mutate.isPending}
+                                    disabled={mutate.isPending}
+                                    action={() =>
+                                        mutate.mutate('revise', {
+                                            onSuccess: () =>
+                                                navigate(
+                                                    `/tienda/ventas/presupuestos/${id}/editar`
+                                                ),
+                                        })
+                                    }
+                                />
+                            )}
+                            {budget.available_actions.abandon_revision && can('budgets.update') && (
+                                <Button
+                                    variant="default"
+                                    label="Descartar nueva versión"
+                                    action={() =>
+                                        confirm(
+                                            'abandon',
+                                            '¿Descartar nueva versión?',
+                                            draft
+                                                ? `Se descartarán los cambios de la versión ${draft.revision_number} en preparación.\n\nLa versión anterior seguirá vigente y el presupuesto no se cancelará.`
+                                                : 'Se descartarán los cambios de la versión en preparación.\n\nLa versión anterior seguirá vigente y el presupuesto no se cancelará.'
+                                        )
+                                    }
+                                />
+                            )}
+                            {canDownloadPdf && (
+                                <Button
+                                    variant="default"
+                                    label="Descargar PDF"
+                                    loading={downloadingPdf}
+                                    disabled={downloadingPdf}
+                                    action={() => void downloadPdf()}
+                                />
+                            )}
+                            {moreActions.length > 0 && (
+                                <Dropdown
+                                    menu={{
+                                        items: moreActions,
+                                        className: 'budget-detail-actions-menu',
+                                    }}
+                                    trigger={['click']}
+                                >
+                                    <Tooltip title="Más acciones">
+                                        <AntButton
+                                            aria-label="Más acciones"
+                                            icon={<MoreHorizontal size={18} />}
+                                            className="budget-detail-more-actions !h-8 !w-8 !rounded-md !border-gray-200 !bg-white !p-0 !shadow-sm hover:!border-gray-300 hover:!bg-gray-50"
+                                        />
+                                    </Tooltip>
+                                </Dropdown>
+                            )}
+                        </>
+                    )}
+                    {isHistoricalSelection && canDownloadPdf && (
+                        <Button
+                            variant="primary"
+                            label="Descargar PDF"
+                            loading={downloadingPdf}
+                            disabled={downloadingPdf}
+                            action={() => void downloadPdf()}
+                        />
+                    )}
+                </div>
+            </div>
+            {convertedOrder && (
+                <Card size="small">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                            <div className="text-sm font-medium text-gray-900">Pedido generado</div>
+                            <div className="mt-1 text-base font-semibold text-centra-primary">
+                                {convertedOrder.operation_number}
+                            </div>
+                            {budget.converted_revision && (
+                                <div className="mt-0.5 text-sm text-gray-600">
+                                    Desde la versión {budget.converted_revision.revision_number} del presupuesto
+                                </div>
+                            )}
+                        </div>
+                        {canOpenConvertedOrder && (
                             <Button
                                 variant="default"
-                                label={isNewVersion ? 'Editar nueva versión' : 'Editar borrador'}
-                                action={() => navigate(`/tienda/ventas/presupuestos/${id}/editar`)}
-                            />
-                        )}
-                        {budget.available_actions.issue && can('budgets.issue') && (
-                            <Button
-                                variant="primary"
-                                loading={mutate.isPending}
+                                label="Abrir pedido"
                                 action={() =>
-                                    confirm(
-                                        'issue',
-                                        isNewVersion
-                                            ? '¿Emitir nueva versión?'
-                                            : '¿Emitir presupuesto?',
-                                        isNewVersion
-                                            ? `Se emitirá una nueva versión del presupuesto ${budget.budget_number}. Esta nueva versión reemplazará comercialmente a la anterior. La versión anterior permanecerá registrada para trazabilidad.`
-                                            : `Se emitirá el presupuesto ${budget.budget_number}. Una vez emitido, no podrás editar esta versión directamente. Si necesitás realizar cambios, podrás crear una nueva versión.`
+                                    navigate(
+                                        `/tienda/ventas/pedidos/${convertedOrder.id}/editar`
                                     )
                                 }
-                                label={isNewVersion ? 'Emitir nueva versión' : 'Emitir presupuesto'}
                             />
-                        )}
-                        {budget.available_actions.revise && can('budgets.update') && (
-                            <Button
-                                variant="default"
-                                label="Crear nueva versión"
-                                loading={mutate.isPending}
-                                disabled={mutate.isPending}
-                                action={() =>
-                                    mutate.mutate('revise', {
-                                        onSuccess: () =>
-                                            navigate(`/tienda/ventas/presupuestos/${id}/editar`),
-                                    })
-                                }
-                            />
-                        )}
-                        {budget.available_actions.abandon_revision && can('budgets.update') && (
-                            <Button
-                                variant="default"
-                                label="Descartar nueva versión"
-                                action={() =>
-                                    confirm(
-                                        'abandon',
-                                        '¿Descartar nueva versión?',
-                                        draft
-                                            ? `Se descartarán los cambios de la versión ${draft.revision_number} en preparación.\n\nLa versión anterior seguirá vigente y el presupuesto no se cancelará.`
-                                            : 'Se descartarán los cambios de la versión en preparación.\n\nLa versión anterior seguirá vigente y el presupuesto no se cancelará.'
-                                    )
-                                }
-                            />
-                        )}
-                        {moreActions.length > 0 && (
-                            <Dropdown
-                                menu={{
-                                    items: moreActions,
-                                    className: 'budget-detail-actions-menu',
-                                }}
-                                trigger={['click']}
-                            >
-                                <Tooltip title="Más acciones">
-                                    <AntButton
-                                        aria-label="Más acciones"
-                                        icon={<MoreHorizontal size={18} />}
-                                        className="budget-detail-more-actions !h-8 !w-8 !rounded-md !border-gray-200 !bg-white !p-0 !shadow-sm hover:!border-gray-300 hover:!bg-gray-50"
-                                    />
-                                </Tooltip>
-                            </Dropdown>
                         )}
                     </div>
-                )}
-            </div>
+                </Card>
+            )}
             {historyQuery.data?.current_page === -1 && historyVisible && (
                 <Card size="small">
                     <Collapse
@@ -471,11 +867,11 @@ export const BudgetDetailPage = () => {
                 </Card>
             )}
             {isHistoricalSelection && (
-                <div
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm"
-                    role="status"
-                >
-                    <span>Estás consultando una versión histórica. Sólo lectura.</span>
+                <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600" role="status">
+                    <span>
+                        Estás consultando una versión histórica. Para convertir este presupuesto en
+                        pedido, utilizá la versión vigente.
+                    </span>
                     <Button
                         variant="default"
                         label="Volver a versión vigente"
@@ -509,7 +905,7 @@ export const BudgetDetailPage = () => {
                     <Card
                         title={
                             <div ref={versionHeadingRef} tabIndex={-1}>
-                                {versionLabel(displayed)}
+                                {versionLabel(displayed, isConvertedDisplayedRevision)}
                             </div>
                         }
                     >

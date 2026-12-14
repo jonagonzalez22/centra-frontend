@@ -62,6 +62,11 @@ export interface Budget {
     budget_number: string;
     status: BudgetStatus;
     converted_at: string | null;
+    converted_operation_id?: string | null;
+    converted_revision_id?: string | null;
+    conversion_type?: 'order' | 'sale' | null;
+    converted_order?: { id: string; operation_number: string } | null;
+    converted_revision?: { id: string; revision_number: number } | null;
     current_revision: BudgetRevision | null;
     draft_revision: BudgetRevision | null;
     available_actions: {
@@ -70,9 +75,18 @@ export interface Budget {
         revise: boolean;
         abandon_revision: boolean;
         cancel: boolean;
+        convert?: boolean;
     };
     created_at: string;
     updated_at: string;
+}
+
+export interface BudgetConversionResponse {
+    budget: Budget;
+    operation: { id: string; operation_number: string };
+    order_id: string;
+    order_number: string;
+    already_converted: boolean;
 }
 
 export interface BudgetListResponse {
