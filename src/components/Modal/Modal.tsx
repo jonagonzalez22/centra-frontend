@@ -36,10 +36,10 @@ const Modal: React.FC<ModalProps> = ({
             title={title}
             width={width}
             footer={footer}
-            destroyOnClose={destroyOnClose}
+            destroyOnHidden={destroyOnClose}
             afterOpenChange={afterOpenChange}
             closable={!loading}
-            maskClosable={!loading}
+            mask={{ closable: !loading }}
             keyboard={!loading}
             centered
             rootClassName={className}

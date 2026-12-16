@@ -16,6 +16,7 @@ import type { TableProps } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import dayjs from 'dayjs';
+import { useSearchParams } from 'react-router-dom';
 import Drawer from '@/components/Drawer/Drawer';
 import { Button } from '@/components/Button';
 import Input from '@/components/Input/Input';
@@ -57,7 +58,13 @@ const formatSaleDateTime = (value: string) => dayjs(value).format('DD/MM/YYYY HH
 
 export const SalesHistoryPage = () => {
     const { can } = usePermissions();
-    const [filters, setFilters] = useState<SalesFilters>(initialFilters);
+    const [searchParams] = useSearchParams();
+    const [filters, setFilters] = useState<SalesFilters>(() => {
+        const operationNumber = searchParams.get('operation_number')?.trim();
+        return operationNumber
+            ? { ...initialFilters, operation_number: operationNumber }
+            : initialFilters;
+    });
     const [data, setData] = useState<PaginatedSales>({
         items: [],
         total: 0,
@@ -258,12 +265,11 @@ export const SalesHistoryPage = () => {
     );
     const renderProductDetails = (name: string, item: SaleDetail['items'][number]) => {
         const rawPercentage = item.discount_percentage;
-        const hasPercentage = rawPercentage !== null
-            && rawPercentage !== undefined
-            && (item.price_list_id != null || Number(rawPercentage) > 0);
-        const percentage = hasPercentage
-            ? formatDiscountPercentage(String(rawPercentage))
-            : null;
+        const hasPercentage =
+            rawPercentage !== null &&
+            rawPercentage !== undefined &&
+            (item.price_list_id != null || Number(rawPercentage) > 0);
+        const percentage = hasPercentage ? formatDiscountPercentage(String(rawPercentage)) : null;
         const listLabel = item.price_list_name
             ? `${item.price_list_name}${percentage ? ` · ${percentage}` : ''}`
             : null;
@@ -273,8 +279,16 @@ export const SalesHistoryPage = () => {
                 <div>{name}</div>
                 {listLabel && <div className="text-xs text-gray-500">{listLabel}</div>}
                 <div className="mt-1 space-y-0.5 text-xs text-gray-500 md:hidden">
-                    <div>{formatQuantityWithUnit(item.quantity, item.stock_measurement_unit?.symbol)} · {formatCurrencyWithCents(item.price)} c/u</div>
-                    <div>Descuento: {discount > 0 ? `-${formatCurrencyWithCents(discount)}${hasPercentage ? ` (${percentage})` : ''}` : '—'}</div>
+                    <div>
+                        {formatQuantityWithUnit(item.quantity, item.stock_measurement_unit?.symbol)}{' '}
+                        · {formatCurrencyWithCents(item.price)} c/u
+                    </div>
+                    <div>
+                        Descuento:{' '}
+                        {discount > 0
+                            ? `-${formatCurrencyWithCents(discount)}${hasPercentage ? ` (${percentage})` : ''}`
+                            : '—'}
+                    </div>
                 </div>
             </div>
         );
@@ -420,7 +434,10 @@ export const SalesHistoryPage = () => {
                                 </Descriptions.Item>
                             </Descriptions>
                             <h3 className="m-0 text-sm font-semibold">PRODUCTOS</h3>
-                            <div className="min-w-0 max-w-full overflow-x-hidden md:overflow-x-auto" data-testid="sale-products-scroll">
+                            <div
+                                className="min-w-0 max-w-full overflow-x-hidden md:overflow-x-auto"
+                                data-testid="sale-products-scroll"
+                            >
                                 <AntTable
                                     className="md:hidden"
                                     size="small"
@@ -452,48 +469,48 @@ export const SalesHistoryPage = () => {
                                     dataSource={detail.items}
                                     scroll={{ x: 'max-content' }}
                                     columns={[
-                                    {
-                                        title: 'Producto',
-                                        dataIndex: 'product_name',
-                                        width: 250,
-                                        render: renderProductDetails,
-                                    },
-                                    {
-                                        title: 'Cantidad',
-                                        dataIndex: 'quantity',
-                                        align: 'right',
-                                        width: 70,
-                                        render: (quantity, item) =>
-                                            formatQuantityWithUnit(
-                                                quantity,
-                                                item.stock_measurement_unit?.symbol,
-                                            ),
-                                    },
-                                    {
-                                        title: 'Precio unitario',
-                                        dataIndex: 'price',
-                                        align: 'right',
-                                        width: 115,
-                                        render: formatCurrencyWithCents,
-                                    },
-                                    {
-                                        title: 'Descuento',
-                                        dataIndex: 'discount_amount',
-                                        align: 'right',
-                                        width: 105,
-                                        render: (amount) => {
-                                            const discount = Number(amount ?? 0);
-                                            if (discount <= 0) return '—';
-                                            return `-${formatCurrencyWithCents(discount)}`;
+                                        {
+                                            title: 'Producto',
+                                            dataIndex: 'product_name',
+                                            width: 250,
+                                            render: renderProductDetails,
                                         },
-                                    },
-                                    {
-                                        title: 'Subtotal',
-                                        dataIndex: 'subtotal',
-                                        align: 'right',
-                                        width: 115,
-                                        render: renderNetSubtotal,
-                                    },
+                                        {
+                                            title: 'Cantidad',
+                                            dataIndex: 'quantity',
+                                            align: 'right',
+                                            width: 70,
+                                            render: (quantity, item) =>
+                                                formatQuantityWithUnit(
+                                                    quantity,
+                                                    item.stock_measurement_unit?.symbol
+                                                ),
+                                        },
+                                        {
+                                            title: 'Precio unitario',
+                                            dataIndex: 'price',
+                                            align: 'right',
+                                            width: 115,
+                                            render: formatCurrencyWithCents,
+                                        },
+                                        {
+                                            title: 'Descuento',
+                                            dataIndex: 'discount_amount',
+                                            align: 'right',
+                                            width: 105,
+                                            render: (amount) => {
+                                                const discount = Number(amount ?? 0);
+                                                if (discount <= 0) return '—';
+                                                return `-${formatCurrencyWithCents(discount)}`;
+                                            },
+                                        },
+                                        {
+                                            title: 'Subtotal',
+                                            dataIndex: 'subtotal',
+                                            align: 'right',
+                                            width: 115,
+                                            render: renderNetSubtotal,
+                                        },
                                     ]}
                                 />
                             </div>

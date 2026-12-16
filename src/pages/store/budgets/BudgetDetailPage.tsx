@@ -1,5 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircleOutlined, ExclamationCircleOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import {
+    CheckCircleOutlined,
+    ExclamationCircleOutlined,
+    InfoCircleOutlined,
+} from '@ant-design/icons';
 import {
     Alert,
     Breadcrumb,
@@ -18,7 +22,7 @@ import {
     Tooltip,
     message,
 } from 'antd';
-import { MoreHorizontal } from 'lucide-react';
+import { ChevronDown, MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -27,6 +31,8 @@ import CentraModal from '@/components/Modal/Modal';
 import DatePickerField from '@/components/DatePickerField/DatePickerField';
 import { CENTRA_TOKENS } from '@/design-system/tokens';
 import { BudgetsService } from '@/features/store/budgets/services/budgets.service';
+import { POSPaymentCheckout } from '@/features/store/sales/components/POSPaymentModal/POSPaymentCheckout';
+import { CashService } from '@/features/store/cash/services/cash.service';
 import type { ApiError } from '@/interfaces/ApiErrors.interface';
 import type {
     BudgetRevision,
@@ -37,6 +43,7 @@ import {
     priceListSnapshotLabel,
     revisionStatusLabel,
 } from '@/features/store/budgets/utils/budgetPresentation';
+import { saleConversionError } from '@/features/store/budgets/utils/saleConversionErrorPresentation';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useAuthStore } from '@/store/useAuthStore.store';
 import { formatCurrencyWithCents, formatDate, formatDateShort } from '@/utils/formatters';
@@ -116,7 +123,7 @@ type ConversionForm = { requested_delivery_date: Dayjs };
 
 const conversionErrorMessage = (error: unknown) => {
     const apiError = error as ApiError;
-    if (apiError.errors?.items?.some((item) => /stock insuficiente/i.test(item))) {
+    if (apiError.errors?.stock_sources?.length) {
         return 'No hay stock suficiente para convertir este presupuesto.';
     }
     if (apiError.errors?.revision) {
@@ -146,12 +153,19 @@ export const BudgetDetailPage = () => {
         alreadyConverted: boolean;
     }>();
     const [conversionRevisionId, setConversionRevisionId] = useState<string>();
+    const [saleConversionOpen, setSaleConversionOpen] = useState(false);
+    const [saleConversionResult, setSaleConversionResult] = useState<{
+        id: string;
+        number: string;
+        alreadyConverted: boolean;
+    }>();
+    const [checkingCash, setCheckingCash] = useState(false);
+    const [cashClosedOpen, setCashClosedOpen] = useState(false);
     const [occasionalCustomerOpen, setOccasionalCustomerOpen] = useState(false);
     const [conversionForm] = Form.useForm<ConversionForm>();
     const pdfDownloadInProgress = useRef(false);
     const versionHeadingRef = useRef<HTMLDivElement>(null);
-    const [issueModal, issueModalContextHolder] = AntModal.useModal();
-    const [discardModal, discardModalContextHolder] = AntModal.useModal();
+    const [confirmationModal, confirmationModalContextHolder] = AntModal.useModal();
     useEffect(() => {
         setHistoryPage(1);
         setSelectedVersionId(undefined);
@@ -239,14 +253,27 @@ export const BudgetDetailPage = () => {
         },
         onError: (error) => setConversionError(conversionErrorMessage(error)),
     });
+    const saleConversion = useMutation({
+        mutationFn: (
+            payments: Array<{ store_payment_method_id: string; amount: number; reference?: string }>
+        ) => BudgetsService.convertToSale(id!, payments),
+        onSuccess: (response) => {
+            client.setQueryData(['budget', id], response.budget);
+            client.invalidateQueries({ queryKey: ['budgets'] });
+            setSaleConversionResult({
+                id: response.sale_id,
+                number: response.sale_number,
+                alreadyConverted: response.already_converted,
+            });
+        },
+    });
     if (query.isLoading) return <Spin />;
     if (!budget) return <Alert type="error" message="Presupuesto no encontrado." />;
     const displayed = isHistoricalSelection
         ? historicalDetailQuery.data
         : (selectedOperational ?? draft ?? issued ?? budget.current_revision);
     const isConvertedDisplayedRevision = Boolean(
-        budget.status === 'converted' &&
-            displayed?.id === budget.converted_revision?.id
+        budget.status === 'converted' && displayed?.id === budget.converted_revision?.id
     );
     const isNewVersion = Boolean(draft && draft.revision_number > 1);
     const canDownloadPdf =
@@ -256,20 +283,40 @@ export const BudgetDetailPage = () => {
         can('budgets.print');
     const canDiscoverConversion =
         budget.status === 'issued' &&
+        !draft &&
         !isHistoricalSelection &&
         can('budgets.convert') &&
         can('orders.create') &&
         (user?.features?.some((feature) => feature.code === 'budgets') ?? false) &&
         (user?.features?.some((feature) => feature.code === 'orders') ?? false);
+    const canDiscoverSaleConversion =
+        budget.status === 'issued' &&
+        !draft &&
+        !isHistoricalSelection &&
+        !issued?.is_expired &&
+        can('budgets.convert') &&
+        can('pos.create') &&
+        (user?.features?.some((feature) => feature.code === 'budgets') ?? false) &&
+        (user?.features?.some((feature) => feature.code === 'pos') ?? false);
     const convertedOrder =
         budget.status === 'converted' && budget.conversion_type === 'order'
-            ? budget.converted_order ?? null
+            ? (budget.converted_order ?? null)
             : null;
     const canOpenConvertedOrder =
         Boolean(convertedOrder) &&
         can('orders.view') &&
         can('orders.edit') &&
         (user?.features?.some((feature) => feature.code === 'orders') ?? false);
+    const convertedSale =
+        budget.status === 'converted' && budget.conversion_type === 'sale'
+            ? (budget.converted_sale ?? null)
+            : null;
+    const canOpenConvertedSale =
+        Boolean(convertedSale) &&
+        can('sales_history.view') &&
+        (user?.features?.some((feature) => feature.code === 'pos') ?? false);
+    const canOpenCash =
+        can('cash.view') && (user?.features?.some((feature) => feature.code === 'cash') ?? false);
     const conversionImpediment = draft
         ? 'draft'
         : issued?.is_expired
@@ -329,6 +376,22 @@ export const BudgetDetailPage = () => {
         conversionForm.resetFields();
         setConversionOpen(true);
     };
+    const openSaleConversion = async () => {
+        setCheckingCash(true);
+        try {
+            const session = await CashService.getCurrent();
+            if (!session || session.status !== 'open') {
+                setCashClosedOpen(true);
+                return;
+            }
+            setSaleConversionResult(undefined);
+            setSaleConversionOpen(true);
+        } catch (error) {
+            message.error((error as ApiError).message || 'No se pudo validar la caja actual.');
+        } finally {
+            setCheckingCash(false);
+        }
+    };
     const downloadPdf = async () => {
         if (!displayed || !canDownloadPdf || pdfDownloadInProgress.current) return;
 
@@ -349,7 +412,7 @@ export const BudgetDetailPage = () => {
         }
     };
     const confirm = (action: 'issue' | 'abandon' | 'cancel', title: string, content: string) =>
-        (action === 'issue' ? issueModal : action === 'abandon' ? discardModal : AntModal).confirm({
+        (action === 'cancel' ? AntModal : confirmationModal).confirm({
             title,
             content,
             icon: <ExclamationCircleOutlined />,
@@ -372,8 +435,50 @@ export const BudgetDetailPage = () => {
                 }
             },
         });
-    const moreActions =
-        budget.available_actions.cancel && can('budgets.cancel') && !isHistoricalSelection
+    const conversionActions = [
+        ...(canDiscoverSaleConversion
+            ? [
+                  {
+                      key: 'sale',
+                      label: 'A venta',
+                      onClick: () => void openSaleConversion(),
+                  },
+              ]
+            : []),
+        ...(canDiscoverConversion
+            ? [{ key: 'order', label: 'A pedido', onClick: openConversion }]
+            : []),
+    ];
+    const moreActions = [
+        ...(budget.available_actions.revise && can('budgets.update')
+            ? [
+                  {
+                      key: 'revise',
+                      label: 'Crear nueva versión',
+                      onClick: () =>
+                          mutate.mutate('revise', {
+                              onSuccess: () => navigate(`/tienda/ventas/presupuestos/${id}/editar`),
+                          }),
+                  },
+              ]
+            : []),
+        ...(budget.available_actions.abandon_revision && can('budgets.update')
+            ? [
+                  {
+                      key: 'abandon',
+                      label: 'Descartar nueva versión',
+                      onClick: () =>
+                          confirm(
+                              'abandon',
+                              '¿Descartar nueva versión?',
+                              draft
+                                  ? `Se descartarán los cambios de la versión ${draft.revision_number} en preparación.\n\nLa versión anterior seguirá vigente y el presupuesto no se cancelará.`
+                                  : 'Se descartarán los cambios de la versión en preparación.\n\nLa versión anterior seguirá vigente y el presupuesto no se cancelará.'
+                          ),
+                  },
+              ]
+            : []),
+        ...(budget.available_actions.cancel && can('budgets.cancel')
             ? [
                   {
                       key: 'cancel',
@@ -387,14 +492,162 @@ export const BudgetDetailPage = () => {
                           ),
                   },
               ]
-            : [];
+            : []),
+    ];
     const historyVisible =
         historyQuery.isLoading || historyQuery.isError || (historyQuery.data?.total ?? 0) > 1;
     const activeVersionId = selectedVersionId ?? draft?.id ?? issued?.id;
     return (
         <div className="flex flex-col gap-5">
-            {issueModalContextHolder}
-            {discardModalContextHolder}
+            {confirmationModalContextHolder}
+            <POSPaymentCheckout
+                open={saleConversionOpen && !saleConversionResult}
+                title="Convertir presupuesto a venta"
+                total={Number(issued?.total ?? 0)}
+                subtotal={Number(issued?.subtotal ?? 0)}
+                discount={Number(issued?.discount ?? 0)}
+                tax={Number(issued?.tax ?? 0)}
+                itemCount={issued?.items.length ?? 0}
+                confirmLabel="Confirmar venta"
+                presentation="budget-conversion"
+                formatError={saleConversionError}
+                notice={
+                    <p className="m-0 flex items-start gap-1.5 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-2 text-xs leading-5 text-gray-700">
+                        <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+                            <InfoCircleOutlined
+                                aria-hidden="true"
+                                style={{ color: CENTRA_TOKENS.colorPrimary }}
+                            />
+                        </span>
+                        <span>
+                            Se mantendrán los importes presupuestados. El stock se verificará al
+                            confirmar.
+                        </span>
+                    </p>
+                }
+                onClose={() => !saleConversion.isPending && setSaleConversionOpen(false)}
+                onConfirm={async (payments) => {
+                    await saleConversion.mutateAsync(payments);
+                }}
+                summary={
+                    issued ? (
+                        <div className="space-y-3">
+                            <div>
+                                <div className="text-xs font-medium text-gray-500">Presupuesto</div>
+                                <p className="m-0 text-sm text-gray-700">
+                                    {budget.budget_number} · Versión {issued.revision_number}
+                                </p>
+                            </div>
+                            <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+                                <div>
+                                    <dt className="text-xs font-medium text-gray-500">
+                                        {issued.recipient.customer_id ? 'Cliente' : 'Destinatario'}
+                                    </dt>
+                                    <dd className="m-0 text-gray-700">{recipient(issued)}</dd>
+                                </div>
+                                <div>
+                                    <dt className="text-xs font-medium text-gray-500">Productos</dt>
+                                    <dd className="m-0 text-gray-700">
+                                        {issued.items.length} producto
+                                        {issued.items.length !== 1 && 's'}
+                                    </dd>
+                                </div>
+                            </dl>
+                            <div className="flex items-baseline justify-between gap-3 rounded-lg bg-gray-50 px-3 py-2">
+                                <span className="text-sm font-medium text-gray-700">
+                                    Total a cobrar
+                                </span>
+                                <strong className="text-base tabular-nums text-centra-primary">
+                                    {money(issued.total)}
+                                </strong>
+                            </div>
+                        </div>
+                    ) : null
+                }
+            />
+            <CentraModal
+                open={Boolean(saleConversionResult)}
+                onClose={() => setSaleConversionOpen(false)}
+                title={
+                    saleConversionResult?.alreadyConverted
+                        ? 'Este presupuesto ya fue convertido en venta'
+                        : 'Venta generada'
+                }
+                width={500}
+                footer={
+                    <div className="flex justify-end gap-2">
+                        {saleConversionResult && can('sales_history.view') && (
+                            <Button
+                                variant="primary"
+                                label="Ver venta"
+                                action={() =>
+                                    navigate(
+                                        `/tienda/ventas/historial?operation_number=${saleConversionResult.number}`
+                                    )
+                                }
+                            />
+                        )}
+                        <Button
+                            variant="default"
+                            label="Volver al presupuesto"
+                            action={() => setSaleConversionOpen(false)}
+                        />
+                    </div>
+                }
+            >
+                {saleConversionResult && (
+                    <p className="m-0 text-base">
+                        Venta <strong>{saleConversionResult.number}</strong>
+                    </p>
+                )}
+            </CentraModal>
+            <CentraModal
+                open={cashClosedOpen}
+                onClose={() => setCashClosedOpen(false)}
+                title={
+                    <span className="flex min-w-0 items-start gap-2 leading-6">
+                        <span className="flex h-6 w-4 shrink-0 items-center justify-center">
+                            <InfoCircleOutlined
+                                aria-hidden="true"
+                                style={{ color: CENTRA_TOKENS.colorPrimary }}
+                            />
+                        </span>
+                        <span>Caja cerrada</span>
+                    </span>
+                }
+                width={460}
+                footer={
+                    <div className="flex flex-wrap justify-end gap-2">
+                        <Button
+                            variant="default"
+                            label="Cerrar"
+                            action={() => setCashClosedOpen(false)}
+                        />
+                        {canOpenCash && (
+                            <Button
+                                variant="primary"
+                                label="Ir a Caja"
+                                action={() => {
+                                    setCashClosedOpen(false);
+                                    navigate('/tienda/caja');
+                                }}
+                            />
+                        )}
+                    </div>
+                }
+            >
+                <div className="flex flex-col gap-3 text-sm leading-5 text-gray-600">
+                    <p className="m-0">
+                        Necesitás abrir una caja antes de convertir este presupuesto en una venta.
+                    </p>
+                    {!canOpenCash && (
+                        <p className="m-0">
+                            No tenés acceso al módulo Caja. Contactá a una persona autorizada para
+                            abrirla.
+                        </p>
+                    )}
+                </div>
+            </CentraModal>
             <CentraModal
                 open={occasionalCustomerOpen}
                 onClose={() => setOccasionalCustomerOpen(false)}
@@ -545,7 +798,10 @@ export const BudgetDetailPage = () => {
                                 className="mt-0.5 shrink-0"
                                 style={{ color: CENTRA_TOKENS.colorPrimary }}
                             />
-                            <span>Se mantendrán los importes acordados. El stock se verificará al confirmar.</span>
+                            <span>
+                                Se mantendrán los importes acordados. El stock se verificará al
+                                confirmar.
+                            </span>
                         </div>
                     </>
                 ) : null}
@@ -579,12 +835,32 @@ export const BudgetDetailPage = () => {
                 <div className="flex flex-wrap gap-2">
                     {!isHistoricalSelection && (
                         <>
-                            {canDiscoverConversion && (
+                            {conversionActions.length === 1 && (
                                 <Button
                                     variant="primary"
-                                    label="Convertir a pedido"
-                                    action={openConversion}
+                                    label={
+                                        conversionActions[0].key === 'sale'
+                                            ? 'Convertir a venta'
+                                            : 'Convertir a pedido'
+                                    }
+                                    loading={checkingCash}
+                                    disabled={checkingCash}
+                                    action={conversionActions[0].onClick}
                                 />
+                            )}
+                            {conversionActions.length > 1 && (
+                                <Dropdown menu={{ items: conversionActions }} trigger={['click']}>
+                                    <Button
+                                        variant="primary"
+                                        loading={checkingCash}
+                                        disabled={checkingCash}
+                                    >
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <span>Convertir</span>
+                                            <ChevronDown size={16} aria-hidden="true" />
+                                        </span>
+                                    </Button>
+                                </Dropdown>
                             )}
                             {budget.available_actions.update_draft && can('budgets.update') && (
                                 <Button
@@ -614,37 +890,6 @@ export const BudgetDetailPage = () => {
                                     }
                                     label={
                                         isNewVersion ? 'Emitir nueva versión' : 'Emitir presupuesto'
-                                    }
-                                />
-                            )}
-                            {budget.available_actions.revise && can('budgets.update') && (
-                                <Button
-                                    variant="default"
-                                    label="Crear nueva versión"
-                                    loading={mutate.isPending}
-                                    disabled={mutate.isPending}
-                                    action={() =>
-                                        mutate.mutate('revise', {
-                                            onSuccess: () =>
-                                                navigate(
-                                                    `/tienda/ventas/presupuestos/${id}/editar`
-                                                ),
-                                        })
-                                    }
-                                />
-                            )}
-                            {budget.available_actions.abandon_revision && can('budgets.update') && (
-                                <Button
-                                    variant="default"
-                                    label="Descartar nueva versión"
-                                    action={() =>
-                                        confirm(
-                                            'abandon',
-                                            '¿Descartar nueva versión?',
-                                            draft
-                                                ? `Se descartarán los cambios de la versión ${draft.revision_number} en preparación.\n\nLa versión anterior seguirá vigente y el presupuesto no se cancelará.`
-                                                : 'Se descartarán los cambios de la versión en preparación.\n\nLa versión anterior seguirá vigente y el presupuesto no se cancelará.'
-                                        )
                                     }
                                 />
                             )}
@@ -697,7 +942,8 @@ export const BudgetDetailPage = () => {
                             </div>
                             {budget.converted_revision && (
                                 <div className="mt-0.5 text-sm text-gray-600">
-                                    Desde la versión {budget.converted_revision.revision_number} del presupuesto
+                                    Desde la versión {budget.converted_revision.revision_number} del
+                                    presupuesto
                                 </div>
                             )}
                         </div>
@@ -706,8 +952,35 @@ export const BudgetDetailPage = () => {
                                 variant="default"
                                 label="Abrir pedido"
                                 action={() =>
+                                    navigate(`/tienda/ventas/pedidos/${convertedOrder.id}/editar`)
+                                }
+                            />
+                        )}
+                    </div>
+                </Card>
+            )}
+            {convertedSale && (
+                <Card size="small">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                            <div className="text-sm font-medium text-gray-900">Venta generada</div>
+                            <div className="mt-1 text-base font-semibold text-centra-primary">
+                                {convertedSale.operation_number}
+                            </div>
+                            {budget.converted_revision && (
+                                <div className="mt-0.5 text-sm text-gray-600">
+                                    Desde la versión {budget.converted_revision.revision_number} del
+                                    presupuesto
+                                </div>
+                            )}
+                        </div>
+                        {canOpenConvertedSale && (
+                            <Button
+                                variant="default"
+                                label="Ver venta"
+                                action={() =>
                                     navigate(
-                                        `/tienda/ventas/pedidos/${convertedOrder.id}/editar`
+                                        `/tienda/ventas/historial?operation_number=${convertedSale.operation_number}`
                                     )
                                 }
                             />
@@ -867,7 +1140,10 @@ export const BudgetDetailPage = () => {
                 </Card>
             )}
             {isHistoricalSelection && (
-                <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600" role="status">
+                <div
+                    className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600"
+                    role="status"
+                >
                     <span>
                         Estás consultando una versión histórica. Para convertir este presupuesto en
                         pedido, utilizá la versión vigente.

@@ -1,0 +1,47 @@
+.pos-payment-checkout-modal.ant-modal-root .ant-modal-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow-y: hidden;
+    padding: 12px 0;
+}
+
+.pos-payment-checkout-modal .ant-modal {
+    display: flex;
+    top: auto;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    flex-direction: column;
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.pos-payment-checkout-modal .ant-modal-container {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.pos-payment-checkout-modal .ant-modal-header,
+.pos-payment-checkout-modal .ant-modal-footer,
+.pos-payment-checkout-drawer .ant-drawer-header,
+.pos-payment-checkout-drawer .ant-drawer-footer {
+    flex: 0 0 auto;
+}
+
+.pos-payment-checkout-modal .ant-modal-body,
+.pos-payment-checkout-drawer .ant-drawer-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.pos-payment-checkout-modal .ant-modal-header {
+    flex: 0 0 auto;
+}
+
+.pos-payment-checkout-drawer .ant-drawer-section {
+    overflow: hidden;
+}
+

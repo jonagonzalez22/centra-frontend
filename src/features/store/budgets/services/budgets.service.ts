@@ -10,6 +10,7 @@ import type {
     BudgetPreview,
     BudgetRevision,
     BudgetRevisionListResponse,
+    BudgetSaleConversionResponse,
 } from '../types/budget.types';
 
 const unwrap = <T>(response: { data: ApiListResponse<T> }): T => response.data.data;
@@ -48,4 +49,9 @@ export const BudgetsService = {
         unwrap(
             await api.post(API_ENDPOINTS.STORE.BUDGETS.CONVERT(id), { requested_delivery_date })
         ),
+    convertToSale: async (
+        id: string,
+        payments: Array<{ store_payment_method_id: string; amount: number; reference?: string }>
+    ): Promise<BudgetSaleConversionResponse> =>
+        unwrap(await api.post(API_ENDPOINTS.STORE.BUDGETS.CONVERT_TO_SALE(id), { payments })),
 };

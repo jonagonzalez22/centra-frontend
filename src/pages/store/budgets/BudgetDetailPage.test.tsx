@@ -1,6 +1,15 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+    act,
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+    within,
+} from '@testing-library/react';
 import { message, Modal } from 'antd';
 import { BudgetDetailPage } from './BudgetDetailPage';
+import { saleConversionError } from '@/features/store/budgets/utils/saleConversionErrorPresentation';
+import { CashService } from '@/features/store/cash/services/cash.service';
 import type {
     Budget,
     BudgetConversionResponse,
@@ -12,7 +21,9 @@ const mocks = vi.hoisted(() => ({
     canOrdersView: true,
     canOrdersEdit: true,
     canPrint: true,
+    canCashView: true,
     conversionFeatures: false,
+    cashFeature: true,
     mutate: vi.fn(),
     mutateAsync: vi.fn(),
     setQueryData: vi.fn(),
@@ -28,6 +39,16 @@ const mocks = vi.hoisted(() => ({
         | {
               onSuccess?: (response: BudgetConversionResponse) => void;
               onError?: (error: unknown) => void;
+          }
+        | undefined,
+    saleConversionMutationOptions: undefined as
+        | {
+              onSuccess?: (response: {
+                  budget: Budget;
+                  sale_id: string;
+                  sale_number: string;
+                  already_converted: boolean;
+              }) => void;
           }
         | undefined,
     mutationCalls: 0,
@@ -54,6 +75,9 @@ vi.mock('@tanstack/react-query', () => ({
         if (mocks.mutationCalls === 1) mocks.mutationOptions = options;
         if (mocks.mutationCalls === 2)
             mocks.conversionMutationOptions = options as typeof mocks.conversionMutationOptions;
+        if (mocks.mutationCalls === 3)
+            mocks.saleConversionMutationOptions =
+                options as typeof mocks.saleConversionMutationOptions;
         return { mutate: mocks.mutate, mutateAsync: mocks.mutateAsync, isPending: false };
     },
     useQueryClient: () => ({
@@ -74,6 +98,7 @@ vi.mock('@/hooks/usePermissions', () => ({
             if (permission === 'budgets.print') return mocks.canPrint;
             if (permission === 'orders.view') return mocks.canOrdersView;
             if (permission === 'orders.edit') return mocks.canOrdersEdit;
+            if (permission === 'cash.view') return mocks.canCashView;
             return mocks.can;
         },
     }),
@@ -88,13 +113,26 @@ vi.mock('@/store/useAuthStore.store', () => ({
         selector({
             user: {
                 store: { name: 'Comercio de prueba' },
-                features: mocks.conversionFeatures ? [{ code: 'budgets' }, { code: 'orders' }] : [],
+                features: mocks.conversionFeatures
+                    ? [
+                          { code: 'budgets' },
+                          { code: 'orders' },
+                          { code: 'pos' },
+                          ...(mocks.cashFeature ? [{ code: 'cash' }] : []),
+                      ]
+                    : [],
             },
         }),
 }));
 vi.mock('@/features/store/budgets/documents/budgetPdf.service', () => ({
     createBudgetPdf: mocks.createBudgetPdf,
     downloadBudgetPdf: mocks.downloadBudgetPdf,
+}));
+vi.mock('@/features/store/cash/services/cash.service', () => ({
+    CashService: { getCurrent: vi.fn().mockResolvedValue({ id: 'cash-1', status: 'open' }) },
+}));
+vi.mock('@/features/store/sales/services/sales.service', () => ({
+    SalesService: { getPaymentMethods: vi.fn().mockResolvedValue([]) },
 }));
 
 const item = {
@@ -164,6 +202,7 @@ const resetBudget = () => {
     budget.converted_revision_id = null;
     budget.conversion_type = null;
     budget.converted_order = null;
+    budget.converted_sale = null;
     budget.converted_revision = null;
     revision.recipient = {
         customer_id: null,
@@ -189,16 +228,25 @@ beforeEach(() => {
     mocks.canOrdersView = true;
     mocks.canOrdersEdit = true;
     mocks.canPrint = true;
+    mocks.canCashView = true;
     mocks.conversionFeatures = false;
+    mocks.cashFeature = true;
     mocks.historyData = undefined;
     mocks.historyDetail = undefined;
     mocks.mutationOptions = undefined;
     mocks.conversionMutationOptions = undefined;
+    mocks.saleConversionMutationOptions = undefined;
     mocks.mutationCalls = 0;
     vi.clearAllMocks();
+    vi.mocked(CashService.getCurrent).mockResolvedValue({ id: 'cash-1', status: 'open' } as never);
     mocks.mutateAsync.mockResolvedValue(budget);
     mocks.createBudgetPdf.mockResolvedValue(new Blob(['pdf'], { type: 'application/pdf' }));
 });
+
+const chooseConversion = (label: 'A venta' | 'A pedido') => {
+    fireEvent.click(screen.getByRole('button', { name: /Convertir/ }));
+    fireEvent.click(screen.getByText(label));
+};
 
 test('downloads the selected issued revision only when print permission is available', async () => {
     (budget as { draft_revision: typeof revision | null }).draft_revision = null;
@@ -237,7 +285,7 @@ test('shows conversion to an authorized user with a neutral informational stock 
     };
 
     render(<BudgetDetailPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Convertir a pedido' }));
+    chooseConversion('A pedido');
 
     expect(screen.getByText('Fecha de entrega solicitada')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Seleccioná una fecha')).toBeInTheDocument();
@@ -255,7 +303,7 @@ test('opens the institutional occasional-customer modal without submitting a con
     (budget as { draft_revision: typeof revision | null }).draft_revision = null;
 
     render(<BudgetDetailPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Convertir a pedido' }));
+    chooseConversion('A pedido');
 
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Se requiere un cliente registrado')).toBeInTheDocument();
@@ -283,7 +331,9 @@ test('opens the institutional occasional-customer modal without submitting a con
     expect(within(dialog).getByRole('button', { name: 'Cerrar' })).toHaveClass('ant-btn-primary');
     expect(mocks.mutate).not.toHaveBeenCalled();
     expect(screen.queryByText(/CENTRA/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /asociar|registrar cliente/i })).not.toBeInTheDocument();
+    expect(
+        screen.queryByRole('button', { name: /asociar|registrar cliente/i })
+    ).not.toBeInTheDocument();
 });
 
 test('closes the occasional-customer modal with its primary action', () => {
@@ -291,7 +341,7 @@ test('closes the occasional-customer modal with its primary action', () => {
     (budget as { draft_revision: typeof revision | null }).draft_revision = null;
 
     render(<BudgetDetailPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Convertir a pedido' }));
+    chooseConversion('A pedido');
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar' }));
     expect(dialog).toHaveClass('ant-zoom-leave');
@@ -303,7 +353,7 @@ test('closes the occasional-customer modal with its close icon', () => {
     (budget as { draft_revision: typeof revision | null }).draft_revision = null;
 
     render(<BudgetDetailPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Convertir a pedido' }));
+    chooseConversion('A pedido');
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(dialog).toHaveClass('ant-zoom-leave');
@@ -321,7 +371,186 @@ test('does not expose conversion without both commercial features', () => {
 
     render(<BudgetDetailPage />);
 
-    expect(screen.queryByRole('button', { name: 'Convertir a pedido' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Convertir' })).not.toBeInTheDocument();
+});
+
+test('does not expose either conversion while a new version is in preparation', () => {
+    mocks.conversionFeatures = true;
+    revision.recipient = {
+        customer_id: 'customer-1',
+        display_name_snapshot: 'Ana Pérez',
+        occasional_name: null,
+        occasional_phone: null,
+    };
+    budget.available_actions = {
+        update_draft: true,
+        issue: true,
+        revise: false,
+        abandon_revision: true,
+        cancel: true,
+        convert: false,
+    };
+
+    render(<BudgetDetailPage />);
+
+    expect(screen.queryByRole('button', { name: 'Convertir' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Editar nueva versión' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Emitir nueva versión' })).toBeInTheDocument();
+});
+
+test('offers direct sale conversion only when the POS feature and creation permission are available', () => {
+    (budget as { draft_revision: typeof revision | null }).draft_revision = null;
+    mocks.conversionFeatures = true;
+
+    render(<BudgetDetailPage />);
+
+    expect(screen.getByRole('button', { name: 'Convertir' })).toBeInTheDocument();
+});
+
+test('keeps the stock error brief when one physical source is insufficient', () => {
+    const content = saleConversionError({
+        status: 422,
+        message: 'The given data was invalid.',
+        errors: {
+            items: ['Stock insuficiente para los productos que consumen Lavandina Ala.'],
+            stock_sources: ['Lavandina Ala'],
+        },
+    });
+
+    if (typeof content === 'string') throw new Error('Se esperaba una presentación de stock.');
+
+    expect(content.title).toBe('Stock insuficiente para los productos que consumen Lavandina Ala.');
+    expect(content.description).toBeUndefined();
+});
+
+test('presents two insufficient physical sources as an accessible vertical list', () => {
+    const content = saleConversionError({
+        status: 422,
+        message: 'The given data was invalid.',
+        errors: {
+            items: ['Stock insuficiente para los productos que consumen Lavandina Ala y Esponja cocina.'],
+            stock_sources: ['Lavandina Ala', 'Esponja cocina'],
+        },
+    });
+    if (typeof content === 'string') throw new Error('Se esperaba una presentación estructurada.');
+    render(<>{content.description}</>);
+
+    expect(content.title).toBe('Stock insuficiente');
+    expect(
+        screen.getByText('No hay stock suficiente en las siguientes fuentes:')
+    ).toBeInTheDocument();
+    const sources = screen.getByLabelText('Fuentes de stock insuficiente');
+    expect(within(sources).getAllByRole('listitem')).toHaveLength(2);
+    expect(sources).toHaveTextContent('Lavandina Ala');
+    expect(sources).toHaveTextContent('Esponja cocina');
+});
+
+test('keeps three insufficient physical sources inside a scrollable list', () => {
+    const content = saleConversionError({
+        status: 422,
+        message: 'The given data was invalid.',
+        errors: {
+            items: ['Stock insuficiente para los productos que consumen Lavandina Ala y Esponja cocina y Esponja Lisa Mortimer.'],
+            stock_sources: ['Lavandina Ala', 'Esponja cocina', 'Esponja Lisa Mortimer'],
+        },
+    });
+    if (typeof content === 'string') throw new Error('Se esperaba una presentación estructurada.');
+    render(<>{content.description}</>);
+
+    const sources = screen.getByLabelText('Fuentes de stock insuficiente');
+    expect(within(sources).getAllByRole('listitem')).toHaveLength(3);
+    expect(sources).not.toHaveClass('max-h-36', 'overflow-y-auto');
+});
+
+test('opens one direct-sale checkout for an occasional recipient and cancels without converting', async () => {
+    (budget as { draft_revision: typeof revision | null }).draft_revision = null;
+    mocks.conversionFeatures = true;
+
+    render(<BudgetDetailPage />);
+    chooseConversion('A venta');
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Convertir presupuesto a venta')).toBeInTheDocument();
+    expect(within(dialog).getByText(/PRES-000001 · Versión 1/)).toBeInTheDocument();
+    expect(within(dialog).getByText('Presupuesto')).toBeInTheDocument();
+    expect(within(dialog).getByText('Destinatario')).toBeInTheDocument();
+    expect(within(dialog).getByText('Mostrador')).toBeInTheDocument();
+    expect(within(dialog).getByText('Productos')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 producto')).toBeInTheDocument();
+    expect(within(dialog).getByText('Total a cobrar')).toBeInTheDocument();
+    expect(
+        within(dialog).getByText(
+            'Se mantendrán los importes presupuestados. El stock se verificará al confirmar.'
+        )
+    ).toBeInTheDocument();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect(mocks.mutateAsync).not.toHaveBeenCalled();
+});
+
+test('shows a compact cash impediment with explicit close and authorized navigation', async () => {
+    (budget as { draft_revision: typeof revision | null }).draft_revision = null;
+    mocks.conversionFeatures = true;
+    vi.mocked(CashService.getCurrent).mockResolvedValue(null);
+
+    render(<BudgetDetailPage />);
+    const convertButton = screen.getByRole('button', { name: /Convertir/ });
+    chooseConversion('A venta');
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Caja cerrada')).toBeInTheDocument();
+    expect(
+        within(dialog).getByText(
+            'Necesitás abrir una caja antes de convertir este presupuesto en una venta.'
+        )
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Cerrar' })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar' }));
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.mutateAsync).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(convertButton).not.toBeDisabled());
+    fireEvent.click(convertButton);
+    fireEvent.click(screen.getByText('A venta'));
+    const reopened = await screen.findByRole('dialog');
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Ir a Caja' }));
+    expect(mocks.navigate).toHaveBeenCalledWith('/tienda/caja');
+});
+
+test('keeps a visible close action and hides cash navigation without access', async () => {
+    (budget as { draft_revision: typeof revision | null }).draft_revision = null;
+    mocks.conversionFeatures = true;
+    mocks.canCashView = false;
+    vi.mocked(CashService.getCurrent).mockResolvedValue(null);
+
+    render(<BudgetDetailPage />);
+    chooseConversion('A venta');
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Cerrar' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Ir a Caja' })).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/No tenés acceso al módulo Caja/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(mocks.navigate).not.toHaveBeenCalled();
+});
+
+test('shows the generated sale after an idempotent direct conversion', () => {
+    (budget as { draft_revision: typeof revision | null }).draft_revision = null;
+    mocks.conversionFeatures = true;
+    render(<BudgetDetailPage />);
+
+    act(() =>
+        mocks.saleConversionMutationOptions?.onSuccess?.({
+            budget,
+            sale_id: 'sale-1',
+            sale_number: 'V-000001',
+            already_converted: true,
+        })
+    );
+
+    expect(screen.getByText('Este presupuesto ya fue convertido en venta')).toBeInTheDocument();
+    expect(screen.getByText('V-000001')).toBeInTheDocument();
 });
 
 test('shows the created order and keeps the idempotent retry as a successful outcome', () => {
@@ -336,7 +565,7 @@ test('shows the created order and keeps the idempotent retry as a successful out
     };
 
     render(<BudgetDetailPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Convertir a pedido' }));
+    chooseConversion('A pedido');
     act(() =>
         mocks.conversionMutationOptions?.onSuccess?.({
             budget,
@@ -367,7 +596,9 @@ test('shows the generated order and converted version for a converted budget', (
     expect(screen.getByText('P-000055')).toBeInTheDocument();
     expect(screen.getByText('Desde la versión 4 del presupuesto')).toBeInTheDocument();
     expect(screen.getByText('Versión 4 · Convertida')).toBeInTheDocument();
-    expect(screen.getByText('Pedido generado').closest('.ant-card')?.querySelector('.ant-card-head')).toBeNull();
+    expect(
+        screen.getByText('Pedido generado').closest('.ant-card')?.querySelector('.ant-card-head')
+    ).toBeNull();
     expect(screen.getByText('Pedido generado').parentElement?.parentElement).toHaveClass(
         'flex-col',
         'sm:flex-row'
@@ -434,10 +665,12 @@ test('shows the occasional-recipient error without a temporary project name or c
     };
 
     render(<BudgetDetailPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Convertir a pedido' }));
+    chooseConversion('A pedido');
     act(() =>
         mocks.conversionMutationOptions?.onError?.({
-            errors: { customer_id: ['El presupuesto debe estar asociado a un cliente registrado.'] },
+            errors: {
+                customer_id: ['El presupuesto debe estar asociado a un cliente registrado.'],
+            },
         })
     );
 
@@ -447,25 +680,33 @@ test('shows the occasional-recipient error without a temporary project name or c
         )
     ).toBeInTheDocument();
     expect(screen.queryByText(/CENTRA/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /asociar|registrar cliente/i })).not.toBeInTheDocument();
+    expect(
+        screen.queryByRole('button', { name: /asociar|registrar cliente/i })
+    ).not.toBeInTheDocument();
 });
 
-test('keeps conversion/PDF secondary actions and more options last for an issued budget', () => {
+test('keeps one primary conversion action, the PDF visible and secondary actions in Más acciones', () => {
     (budget as { draft_revision: typeof revision | null }).draft_revision = null;
     budget.available_actions.revise = true;
+    mocks.conversionFeatures = true;
 
     render(<BudgetDetailPage />);
 
-    const revise = screen.getByRole('button', { name: 'Crear nueva versión' });
+    const convert = screen.getByRole('button', { name: 'Convertir' });
     const download = screen.getByRole('button', { name: 'Descargar PDF' });
     const more = screen.getByRole('button', { name: 'Más acciones' });
 
-    expect(revise).not.toHaveClass('ant-btn-primary');
+    expect(convert).toHaveClass('ant-btn-primary');
+    expect(convert.querySelector('span.inline-flex')?.lastElementChild).toHaveClass(
+        'lucide-chevron-down'
+    );
     expect(download).not.toHaveClass('ant-btn-primary');
     expect(
-        revise.compareDocumentPosition(download) & Node.DOCUMENT_POSITION_FOLLOWING
+        convert.compareDocumentPosition(download) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(download.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(more);
+    expect(screen.getByText('Crear nueva versión')).toBeInTheDocument();
 });
 
 test('prevents duplicate PDF generation while the selected revision is being prepared', () => {
@@ -518,7 +759,7 @@ test('consults a historical version under demand and hides commercial actions', 
     ).toBeInTheDocument();
     expect(screen.getByText('Cloro V1')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Editar nueva versión' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Convertir a pedido' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Convertir' })).not.toBeInTheDocument();
     expect(
         screen.queryByRole('button', { name: 'Descartar nueva versión' })
     ).not.toBeInTheDocument();
@@ -665,7 +906,6 @@ test('shows historical snapshots and distinguishes the issued version from the p
     expect(screen.getAllByText(/\$\s*4\.000,00/)).toHaveLength(3);
     expect(screen.getAllByText('Emitido')).toHaveLength(2);
     expect(screen.queryByText('Estado de versión')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Descartar nueva versión' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Más acciones' })).toBeInTheDocument();
     expect(screen.queryByText('Vincular cliente registrado')).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Versión a consultar' })).not.toBeInTheDocument();
@@ -813,24 +1053,21 @@ test('creates a new version directly without an intermediate confirmation', () =
     };
 
     render(<BudgetDetailPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Crear nueva versión' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones' }));
+    fireEvent.click(screen.getByText('Crear nueva versión'));
     expect(mocks.mutate).toHaveBeenCalledWith('revise', expect.any(Object));
 });
 
 test('uses the themed destructive confirmation when discarding a new version', async () => {
-    const issueConfirm = vi.fn();
-    const discardConfirm = vi.fn();
+    const confirm = vi.fn();
     const useModal = vi
         .spyOn(Modal, 'useModal')
-        .mockReturnValueOnce([{ confirm: issueConfirm } as never, <div />])
-        .mockReturnValueOnce([
-            { confirm: discardConfirm } as never,
-            <div data-testid="discard-modal-context-holder" />,
-        ]);
+        .mockReturnValue([{ confirm } as never, <div data-testid="confirmation-modal-context-holder" />]);
     render(<BudgetDetailPage />);
-    expect(screen.getByTestId('discard-modal-context-holder')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Descartar nueva versión' }));
-    const options = discardConfirm.mock.calls[0][0];
+    expect(screen.getByTestId('confirmation-modal-context-holder')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones' }));
+    fireEvent.click(screen.getByText('Descartar nueva versión'));
+    const options = confirm.mock.calls[0][0];
     expect(options).toMatchObject({
         title: '¿Descartar nueva versión?',
         content:
