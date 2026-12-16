@@ -142,6 +142,22 @@ describe('UsersService', () => {
             expect(result.name).toBe('Juan Actualizado');
         });
 
+        test('forwards password fields during an update', async () => {
+            mockApi.put.mockResolvedValueOnce({
+                data: { status: 'success', message: 'Usuario actualizado correctamente.', data: mockUser, errors: null },
+            } as never);
+
+            await UsersService.update(1, {
+                password: 'secret6',
+                password_confirmation: 'secret6',
+            });
+
+            expect(mockApi.put).toHaveBeenCalledWith('/v1/admin/users/1', {
+                password: 'secret6',
+                password_confirmation: 'secret6',
+            });
+        });
+
         test('throws ApiError on error response', async () => {
             mockApi.put.mockResolvedValueOnce({ data: mockErrorResponse } as never);
 

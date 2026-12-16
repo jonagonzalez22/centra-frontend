@@ -3,7 +3,15 @@ import type { FormInstance } from 'antd';
 import InputField from '@/components/InputField/InputField';
 import InputPassword from '@/components/InputPassword/InputPassword';
 import SelectField from '@/components/SelectField/SelectField';
-import { emailRules, requiredStringRules, passwordRules, confirmPasswordRules, roleRules } from '@/utils/validationRules';
+import {
+    emailRules,
+    requiredStringRules,
+    passwordRules,
+    confirmPasswordRules,
+    optionalPasswordRules,
+    optionalConfirmPasswordRules,
+    roleRules,
+} from '@/utils/validationRules';
 import type { ApiError } from '@/interfaces/ApiErrors.interface';
 import './StoreUserForm.css';
 
@@ -47,7 +55,7 @@ export const StoreUserForm: React.FC<StoreUserFormProps> = ({
                 email: values.email,
                 role: values.role,
             };
-            if (!isEditing) {
+            if (!isEditing || values.password) {
                 payload.password = values.password;
                 payload.password_confirmation = values.password_confirmation;
             }
@@ -67,8 +75,8 @@ export const StoreUserForm: React.FC<StoreUserFormProps> = ({
         }
     };
 
-    const passwordFieldRules = isEditing ? [] : passwordRules();
-    const confirmFieldRules = isEditing ? [] : confirmPasswordRules();
+    const passwordFieldRules = isEditing ? optionalPasswordRules() : passwordRules();
+    const confirmFieldRules = isEditing ? optionalConfirmPasswordRules() : confirmPasswordRules();
 
     return (
         <Form
@@ -99,14 +107,15 @@ export const StoreUserForm: React.FC<StoreUserFormProps> = ({
             <div className="storeUserFormRow">
                 <InputPassword
                     name="password"
-                    label="Contraseña"
+                    label={isEditing ? 'Nueva contraseña' : 'Contraseña'}
                     placeholder="Mínimo 8 caracteres"
                     rules={passwordFieldRules}
+                    extra={isEditing ? 'Dejá este campo vacío para conservar la contraseña actual.' : undefined}
                     disabled={loading}
                 />
                 <InputPassword
                     name="password_confirmation"
-                    label="Confirmar Contraseña"
+                    label={isEditing ? 'Confirmar nueva contraseña' : 'Confirmar Contraseña'}
                     placeholder="Repetí la contraseña"
                     rules={confirmFieldRules}
                     disabled={loading}

@@ -22,6 +22,37 @@ export const confirmPasswordRules = (): Rule[] => [
     }),
 ];
 
+export const optionalPasswordRules = (min = 6): Rule[] => [
+    ({ getFieldValue }) => ({
+        validator: (_, value: string | undefined) => {
+            if (!value) {
+                return getFieldValue('password_confirmation')
+                    ? Promise.reject(new Error('Ingresá una nueva contraseña.'))
+                    : Promise.resolve();
+            }
+
+            return value.length >= min
+                ? Promise.resolve()
+                : Promise.reject(new Error(`Mínimo ${min} caracteres.`));
+        },
+    }),
+];
+
+export const optionalConfirmPasswordRules = (): Rule[] => [
+    ({ getFieldValue }) => ({
+        validator: (_, value: string | undefined) => {
+            const password = getFieldValue('password') as string | undefined;
+
+            if (!password && !value) return Promise.resolve();
+            if (!password) return Promise.reject(new Error('Ingresá una nueva contraseña.'));
+            if (!value) return Promise.reject(new Error('La confirmación de contraseña es obligatoria.'));
+            if (password !== value) return Promise.reject(new Error('Las contraseñas no coinciden.'));
+
+            return Promise.resolve();
+        },
+    }),
+];
+
 export const storeNameRules = (): Rule[] => [
     { required: true, message: 'El nombre de tienda es obligatorio.' },
     { min: 3, message: 'Mínimo 3 caracteres.' },

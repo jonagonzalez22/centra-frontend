@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { type ReactNode } from 'react';
 import { Form, Input as AntInput } from 'antd';
 import { Rule } from 'antd/es/form';
 
@@ -10,6 +10,7 @@ export interface InputPasswordProps {
   width?: number;
   size?: 'large' | 'middle' | 'small';
   rules?: Rule[];
+  extra?: ReactNode;
   variant?: 'outlined' | 'borderless' | 'filled' | 'underlined';
 }
 
@@ -18,6 +19,7 @@ const InputPassword: React.FC<InputPasswordProps> = ({
   label,
   width,
   rules,
+  extra,
   ...inputProps
 }) => {
   return (
@@ -25,6 +27,7 @@ const InputPassword: React.FC<InputPasswordProps> = ({
       name={name}
       label={label}
       rules={rules}
+      extra={extra}
     >
       <AntInput.Password {...inputProps} style={{ width: `${width}px` }} />
     </Form.Item>

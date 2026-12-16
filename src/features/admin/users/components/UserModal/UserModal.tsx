@@ -33,7 +33,11 @@ export const UserModal: React.FC<UserModalProps> = ({
     filterOptionsLoading = false,
 }) => {
     const [form] = Form.useForm();
-    const { loading, createUser, updateUser } = useUserForm({ onSuccess });
+    const handleSuccess = () => {
+        form.resetFields();
+        onSuccess();
+    };
+    const { loading, createUser, updateUser } = useUserForm({ onSuccess: handleSuccess });
 
     const isEditing = !!user;
     const isGlobalMode = !storeId;
@@ -41,6 +45,7 @@ export const UserModal: React.FC<UserModalProps> = ({
 
     useEffect(() => {
         if (open) {
+            form.resetFields();
             if (user) {
                 form.setFieldsValue({
                     name: user.name,
@@ -49,8 +54,6 @@ export const UserModal: React.FC<UserModalProps> = ({
                     store_id: user.store?.id,
                     is_active: user.is_active,
                 });
-            } else {
-                form.resetFields();
             }
         }
     }, [open, user, form]);
@@ -65,7 +68,7 @@ export const UserModal: React.FC<UserModalProps> = ({
         is_active?: boolean;
     }) => {
         if (isEditing && user) {
-            const payload: { name: string; email: string; role: string; store_id?: string | null; is_active?: boolean } =
+            const payload: { name: string; email: string; password?: string; password_confirmation?: string; role: string; store_id?: string | null; is_active?: boolean } =
                 {
                     name: values.name,
                     email: values.email,
@@ -76,6 +79,10 @@ export const UserModal: React.FC<UserModalProps> = ({
             }
             if (values.is_active !== undefined) {
                 payload.is_active = values.is_active;
+            }
+            if (values.password) {
+                payload.password = values.password;
+                payload.password_confirmation = values.password_confirmation;
             }
             await updateUser(user.id, payload);
         } else {
@@ -106,6 +113,7 @@ export const UserModal: React.FC<UserModalProps> = ({
 
     const handleClose = () => {
         if (!loading) {
+            form.resetFields();
             onClose();
         }
     };

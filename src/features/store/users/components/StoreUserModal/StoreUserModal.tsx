@@ -24,7 +24,11 @@ export const StoreUserModal: React.FC<StoreUserModalProps> = ({
     user,
 }) => {
     const [form] = Form.useForm();
-    const { loading, createUser, updateUser } = useStoreUserForm({ onSuccess });
+    const handleSuccess = () => {
+        form.resetFields();
+        onSuccess();
+    };
+    const { loading, createUser, updateUser } = useStoreUserForm({ onSuccess: handleSuccess });
     const [roleOptions, setRoleOptions] = useState<{ label: string; value: string }[]>([]);
 
     const isEditing = !!user;
@@ -32,6 +36,7 @@ export const StoreUserModal: React.FC<StoreUserModalProps> = ({
 
     useEffect(() => {
         if (open) {
+            form.resetFields();
             if (user) {
                 form.setFieldsValue({
                     name: user.name,
@@ -39,8 +44,6 @@ export const StoreUserModal: React.FC<StoreUserModalProps> = ({
                     role: user.roles[0] ?? undefined,
                     is_active: user.is_active,
                 });
-            } else {
-                form.resetFields();
             }
 
             StoreUsersService.getFilterOptions()
@@ -65,13 +68,17 @@ export const StoreUserModal: React.FC<StoreUserModalProps> = ({
         is_active?: boolean;
     }) => {
         if (isEditing && user) {
-            const payload: { name: string; email: string; role: string; is_active?: boolean } = {
+            const payload: { name: string; email: string; password?: string; password_confirmation?: string; role: string; is_active?: boolean } = {
                 name: values.name,
                 email: values.email,
                 role: values.role,
             };
             if (values.is_active !== undefined) {
                 payload.is_active = values.is_active;
+            }
+            if (values.password) {
+                payload.password = values.password;
+                payload.password_confirmation = values.password_confirmation;
             }
             await updateUser(user.id, payload);
         } else {
@@ -98,6 +105,7 @@ export const StoreUserModal: React.FC<StoreUserModalProps> = ({
 
     const handleClose = () => {
         if (!loading) {
+            form.resetFields();
             onClose();
         }
     };
