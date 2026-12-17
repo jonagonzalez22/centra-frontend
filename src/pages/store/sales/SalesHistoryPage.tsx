@@ -13,7 +13,7 @@ import {
 import type { MenuProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { TableProps } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import dayjs from 'dayjs';
 import { useSearchParams } from 'react-router-dom';
@@ -23,6 +23,7 @@ import Input from '@/components/Input/Input';
 import { CanDo } from '@/components/auth/CanDo';
 import Tag from '@/components/Tag/Tag';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useAuthStore } from '@/store/useAuthStore.store';
 import { formatCurrencyWithCents } from '@/utils/formatters';
 import { formatQuantityWithUnit } from '@/utils/quantity';
 import { formatDiscountPercentage } from '@/features/store/price-lists/types/priceList.types';
@@ -36,7 +37,6 @@ import {
 import { SalesService } from '@/features/store/sales/services/sales.service';
 import type {
     PaginatedSales,
-    ReceiptData,
     SaleDetail,
     SaleListItem,
     SalesFilters,
@@ -58,6 +58,11 @@ const formatSaleDateTime = (value: string) => dayjs(value).format('DD/MM/YYYY HH
 
 export const SalesHistoryPage = () => {
     const { can } = usePermissions();
+    const user = useAuthStore((state) => state.user);
+    const sessionKey = `${user?.id ?? ''}:${user?.store_id ?? ''}`;
+    const activeSessionKey = useRef(sessionKey);
+    const listRequestId = useRef(0);
+    const detailRequestId = useRef(0);
     const [searchParams] = useSearchParams();
     const [filters, setFilters] = useState<SalesFilters>(() => {
         const operationNumber = searchParams.get('operation_number')?.trim();
@@ -76,65 +81,99 @@ export const SalesHistoryPage = () => {
     const [error, setError] = useState<string | null>(null);
     const [detail, setDetail] = useState<SaleDetail | null>(null);
     const [detailLoading, setDetailLoading] = useState(false);
-    const [receipt, setReceipt] = useState<ReceiptData | null>(null);
     const [printing, setPrinting] = useState(false);
     const [saleToCancel, setSaleToCancel] = useState<SaleListItem | null>(null);
 
     const load = useCallback(async () => {
+        const requestId = ++listRequestId.current;
+        const requestSessionKey = sessionKey;
         setLoading(true);
         setError(null);
         try {
-            setData(await SalesService.getHistory(filters));
+            const result = await SalesService.getHistory(filters);
+            if (requestId === listRequestId.current && activeSessionKey.current === requestSessionKey) {
+                setData(result);
+            }
         } catch {
-            setError('No se pudieron cargar las ventas.');
+            if (requestId === listRequestId.current && activeSessionKey.current === requestSessionKey) {
+                setError('No se pudieron cargar las ventas.');
+            }
         } finally {
-            setLoading(false);
+            if (requestId === listRequestId.current && activeSessionKey.current === requestSessionKey) {
+                setLoading(false);
+            }
         }
-    }, [filters]);
+    }, [filters, sessionKey]);
     useEffect(() => {
         void load();
     }, [load]);
-    const getReceipt = async (sale: SaleListItem | SaleDetail) =>
-        receipt?.operation.id === sale.id
-            ? receipt
-            : SalesService.getSalesReceipt(sale.id).then((value) => {
-                  setReceipt(value);
-                  return value;
-              });
+    const getReceipt = async (sale: SaleListItem | SaleDetail) => SalesService.getSalesReceipt(sale.id);
+    const handleUnavailableSale = () => {
+        setDetail(null);
+        setSaleToCancel(null);
+        void load().finally(() => setError('La venta ya no está disponible.'));
+    };
+    useEffect(() => {
+        if (activeSessionKey.current === sessionKey) return;
+        activeSessionKey.current = sessionKey;
+        listRequestId.current += 1;
+        setData({ items: [], total: 0, per_page: 15, current_page: 1, last_page: 1 });
+        setDetail(null);
+        setDetailLoading(false);
+        setSaleToCancel(null);
+        setError(null);
+        detailRequestId.current += 1;
+        void load();
+    }, [load, sessionKey]);
     const printTicket = async (sale: SaleListItem | SaleDetail) => {
+        const requestSessionKey = activeSessionKey.current;
         setPrinting(true);
         try {
-            await printTicketReceipt(await getReceipt(sale));
-        } catch {
-            setError('No se pudo imprimir el ticket.');
+            const receipt = await getReceipt(sale);
+            if (activeSessionKey.current !== requestSessionKey) return;
+            await printTicketReceipt(receipt);
+        } catch (error) {
+            if ((error as { status?: number }).status === 404) handleUnavailableSale();
+            else setError('No se pudo imprimir el ticket.');
         } finally {
             setPrinting(false);
         }
     };
     const printA4 = async (sale: SaleListItem | SaleDetail) => {
+        const requestSessionKey = activeSessionKey.current;
         setPrinting(true);
         try {
             const value = await getReceipt(sale);
+            if (activeSessionKey.current !== requestSessionKey) return;
             await printA4PdfBlob(await createA4ReceiptPdf(value));
-        } catch {
-            setError('No se pudo generar el comprobante A4.');
+        } catch (error) {
+            if ((error as { status?: number }).status === 404) handleUnavailableSale();
+            else setError('No se pudo generar el comprobante A4.');
         } finally {
             setPrinting(false);
         }
     };
     const openDetail = async (id: string) => {
+        const requestId = ++detailRequestId.current;
+        const requestSessionKey = activeSessionKey.current;
         setDetail(null);
         setDetailLoading(true);
         try {
-            setDetail(await SalesService.getSaleById(id));
-        } catch {
-            setError('No se pudo cargar el detalle de la venta.');
+            const result = await SalesService.getSaleById(id);
+            if (requestId === detailRequestId.current && activeSessionKey.current === requestSessionKey) {
+                setDetail(result);
+            }
+        } catch (error) {
+            if (requestId !== detailRequestId.current || activeSessionKey.current !== requestSessionKey) return;
+            if ((error as { status?: number }).status === 404) handleUnavailableSale();
+            else setError('No se pudo cargar el detalle de la venta.');
         } finally {
-            setDetailLoading(false);
+            if (requestId === detailRequestId.current && activeSessionKey.current === requestSessionKey) {
+                setDetailLoading(false);
+            }
         }
     };
     const handleSaleCancelled = async (saleId: string) => {
-        setReceipt((current) => (current?.operation.id === saleId ? null : current));
         await load();
         if (detail?.id === saleId) await openDetail(saleId);
     };
@@ -565,6 +604,7 @@ export const SalesHistoryPage = () => {
                 open={!!saleToCancel}
                 onClose={() => setSaleToCancel(null)}
                 onSuccess={handleSaleCancelled}
+                onUnavailable={handleUnavailableSale}
             />
         </>
     );

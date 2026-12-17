@@ -35,6 +35,7 @@ const renderModal = (overrides: Partial<React.ComponentProps<typeof ReversePayme
         onClose: vi.fn(),
         onSuccess: vi.fn(),
         onEligibilityError: vi.fn(),
+        onUnavailable: vi.fn(),
         ...overrides,
     };
 
@@ -51,6 +52,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(ReceivedPaymentsService.reversePayment).mockReset();
     vi.spyOn(message, 'success').mockImplementation(vi.fn());
+    vi.spyOn(message, 'error').mockImplementation(vi.fn());
 });
 
 test('requires a reason and an observation only for Other', async () => {
@@ -130,6 +132,38 @@ test('shows backend errors, preserves inputs, and refreshes eligibility data', a
     expect(screen.getByRole('textbox')).toHaveValue('Se digitó un importe incorrecto');
     expect(onEligibilityError).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('combobox')).not.toBeDisabled();
+});
+
+test('handles an unavailable payment once without showing a commercial error', async () => {
+    const user = userEvent.setup();
+    const onUnavailable = vi.fn();
+    vi.mocked(ReceivedPaymentsService.reversePayment).mockRejectedValue({
+        status: 404,
+        message: 'Pago recibido no encontrado.',
+    });
+    renderModal({ onUnavailable });
+
+    await selectReason(user, 'Importe incorrecto');
+    await user.click(screen.getByRole('button', { name: 'Anular pago' }));
+
+    await waitFor(() => expect(onUnavailable).toHaveBeenCalledOnce());
+    expect(screen.queryByText('Pago recibido no encontrado.')).not.toBeInTheDocument();
+    expect(message.error).not.toHaveBeenCalled();
+});
+
+test('presents a permission denial separately from commercial eligibility errors', async () => {
+    const user = userEvent.setup();
+    vi.mocked(ReceivedPaymentsService.reversePayment).mockRejectedValue({
+        status: 403,
+        message: 'No autorizado.',
+    });
+    renderModal();
+
+    await selectReason(user, 'Importe incorrecto');
+    await user.click(screen.getByRole('button', { name: 'Anular pago' }));
+
+    await waitFor(() => expect(message.error).toHaveBeenCalledWith('No autorizado.'));
+    expect(screen.queryByText('No autorizado.')).not.toBeInTheDocument();
 });
 
 test('cancelling does not send a request', async () => {

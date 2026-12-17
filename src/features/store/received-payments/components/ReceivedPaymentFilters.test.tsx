@@ -1,17 +1,37 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ReceivedPaymentsService } from '../services/received-payments.service';
 import { ReceivedPaymentFilters } from './ReceivedPaymentFilters';
+import { useAuthStore } from '@/store/useAuthStore.store';
+import type { User } from '@/entities/User';
 
 vi.mock('../services/received-payments.service');
 
 const filters = { page: 1, per_page: 20 };
+const authUser = (id: number, role: User['roles'][number]): User => ({
+    id,
+    name: `Usuario ${id}`,
+    email: `usuario-${id}@example.test`,
+    store_id: 'store-1',
+    store: { id: 'store-1', name: 'Tienda 1', business_type: 'retail' },
+    roles: [role],
+    is_active: true,
+    permissions: ['payments.view'],
+    features: [],
+});
 
 beforeEach(() => {
+    useAuthStore.setState({ user: authUser(1, 'STORE_ADMIN'), token: 'admin-token', isAuthenticated: true });
+    vi.mocked(ReceivedPaymentsService.getFilterOptions).mockClear();
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
     vi.mocked(ReceivedPaymentsService.getFilterOptions).mockResolvedValue({
         payment_methods: [],
         collectors: [],
     });
+});
+
+afterEach(() => {
+    useAuthStore.setState({ user: null, token: null, isAuthenticated: false });
+    useAuthStore.persist.clearStorage();
 });
 
 test('keeps text focus and debounces reference searches', () => {
@@ -218,4 +238,27 @@ test('loads collectors from filter-options and renders a removable collected-by 
             .find((button) => button.parentElement?.textContent?.includes('Cobrado por'))!
     );
     expect(onChange).toHaveBeenCalledWith({ collected_by: undefined });
+});
+
+test('hides collector selector and stale chip for non administrators while keeping shared filter options', async () => {
+    useAuthStore.setState({ user: authUser(2, 'STORE_USER'), token: 'operator-token' });
+    vi.mocked(ReceivedPaymentsService.getFilterOptions).mockResolvedValue({
+        payment_methods: [],
+        collectors: [{ id: 'other-user', name: 'Otro cobrador' }],
+    });
+
+    render(
+        <ReceivedPaymentFilters
+            filters={{ ...filters, collected_by: 'other-user' }}
+            onChange={vi.fn()}
+            onReset={vi.fn()}
+        />
+    );
+
+    await waitFor(() => expect(ReceivedPaymentsService.getFilterOptions).toHaveBeenCalledOnce());
+    expect(screen.queryByLabelText('Cobrado por')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Filtros aplicados')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Más filtros/ }));
+    expect(screen.queryByLabelText('Cobrado por')).not.toBeInTheDocument();
+    expect(screen.queryByText('Otro cobrador')).not.toBeInTheDocument();
 });

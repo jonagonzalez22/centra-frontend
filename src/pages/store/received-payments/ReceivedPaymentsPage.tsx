@@ -1,3 +1,4 @@
+import { message } from 'antd';
 import { useMemo, useState } from 'react';
 import { ReceivedPaymentDrawer } from '@/features/store/received-payments/components/ReceivedPaymentDrawer';
 import { ReceivedPaymentFilters } from '@/features/store/received-payments/components/ReceivedPaymentFilters';
@@ -6,9 +7,12 @@ import { ReversePaymentModal } from '@/features/store/received-payments/componen
 import { useReceivedPayments } from '@/features/store/received-payments/hooks/useReceivedPayments';
 import type { ReceivedPayment } from '@/features/store/received-payments/interfaces/received-payment.interface';
 
-export const ReceivedPaymentsPage = () => {
-    const { payments, filters, loading, pagination, setFilters, resetFilters, refreshPayments } =
-        useReceivedPayments();
+const ReceivedPaymentsPageContent = ({
+    state,
+}: {
+    state: ReturnType<typeof useReceivedPayments>;
+}) => {
+    const { payments, filters, loading, pagination, setFilters, resetFilters, refreshPayments, sessionKey } = state;
     const [selectedPayment, setSelectedPayment] = useState<ReceivedPayment | null>(null);
     const [paymentToReverse, setPaymentToReverse] = useState<ReceivedPayment | null>(null);
     const hasFilters = useMemo(
@@ -32,6 +36,12 @@ export const ReceivedPaymentsPage = () => {
 
         setSelectedPayment(refreshedPayment ?? null);
     };
+    const handleUnavailablePayment = async () => {
+        setSelectedPayment(null);
+        setPaymentToReverse(null);
+        const result = await refreshPayments();
+        if (result) message.info('El pago ya no está disponible.');
+    };
 
     return (
         <div>
@@ -42,6 +52,7 @@ export const ReceivedPaymentsPage = () => {
                 </p>
             </div>
             <ReceivedPaymentFilters
+                key={sessionKey}
                 filters={filters}
                 onChange={setFilters}
                 onReset={resetFilters}
@@ -69,7 +80,14 @@ export const ReceivedPaymentsPage = () => {
                 onClose={() => setPaymentToReverse(null)}
                 onSuccess={handlePaymentReversed}
                 onEligibilityError={refreshAfterEligibilityError}
+                onUnavailable={handleUnavailablePayment}
             />
         </div>
     );
+};
+
+export const ReceivedPaymentsPage = () => {
+    const state = useReceivedPayments();
+
+    return <ReceivedPaymentsPageContent key={state.sessionKey} state={state} />;
 };

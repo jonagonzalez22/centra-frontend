@@ -2,9 +2,10 @@ import { DatePicker, Form, Input, Select, Tag, theme } from 'antd';
 import { Filter } from 'lucide-react';
 import dayjs from 'dayjs';
 import { debounce } from 'lodash';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/Button';
 import Drawer from '@/components/Drawer/Drawer';
+import { useAuthStore } from '@/store/useAuthStore.store';
 import { getPaymentOriginLabel } from '@/utils/paymentOrigin';
 import { ReceivedPaymentsService } from '../services/received-payments.service';
 import './ReceivedPaymentFilters.css';
@@ -41,12 +42,12 @@ const asPrimaryFilters = (values: Partial<Values>): Partial<ReceivedPaymentsFilt
     }),
     ...(has(values, 'customer') && { customer: values.customer || undefined }),
 });
-const asFilters = (values: Partial<Values>): Partial<ReceivedPaymentsFilters> => ({
+const asFilters = (values: Partial<Values>, includeCollector: boolean): Partial<ReceivedPaymentsFilters> => ({
     ...asPrimaryFilters(values),
     store_payment_method_id: values.store_payment_method_id || undefined,
     origin: (values.origin || undefined) as ReceivedPaymentsFilters['origin'],
     status: (values.status || undefined) as ReceivedPaymentsFilters['status'],
-    collected_by: values.collected_by || undefined,
+    ...(includeCollector && { collected_by: values.collected_by || undefined }),
 });
 const asValues = (filters: ReceivedPaymentsFilters): Values => ({
     date_from: filters.date_from ? dayjs(filters.date_from) : null,
@@ -58,11 +59,11 @@ const asValues = (filters: ReceivedPaymentsFilters): Values => ({
     status: filters.status ?? '',
     collected_by: filters.collected_by ?? '',
 });
-const asAdvancedFilters = (values: Partial<Values>): Partial<ReceivedPaymentsFilters> => ({
+const asAdvancedFilters = (values: Partial<Values>, includeCollector: boolean): Partial<ReceivedPaymentsFilters> => ({
     store_payment_method_id: values.store_payment_method_id || undefined,
     origin: (values.origin || undefined) as ReceivedPaymentsFilters['origin'],
     status: (values.status || undefined) as ReceivedPaymentsFilters['status'],
-    collected_by: values.collected_by || undefined,
+    ...(includeCollector && { collected_by: values.collected_by || undefined }),
 });
 const useIsMobile = () => {
     const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
@@ -78,10 +79,12 @@ const FilterFields = ({
     primary = true,
     advanced = true,
     options,
+    isStoreAdmin = false,
 }: {
     primary?: boolean;
     advanced?: boolean;
     options: ReceivedPaymentFilterOptions;
+    isStoreAdmin?: boolean;
 }) => (
     <>
         {primary && (
@@ -129,15 +132,17 @@ const FilterFields = ({
                         ]}
                     />
                 </Form.Item>
-                <Form.Item name="collected_by" label="Cobrado por">
-                    <Select
-                        allowClear
-                        options={options.collectors.map((collector) => ({
-                            value: collector.id,
-                            label: collector.name,
-                        }))}
-                    />
-                </Form.Item>
+                {isStoreAdmin && (
+                    <Form.Item name="collected_by" label="Cobrado por">
+                        <Select
+                            allowClear
+                            options={options.collectors.map((collector) => ({
+                                value: collector.id,
+                                label: collector.name,
+                            }))}
+                        />
+                    </Form.Item>
+                )}
             </>
         )}
     </>
@@ -152,6 +157,11 @@ export const ReceivedPaymentFilters = ({
     onChange: (changes: Partial<ReceivedPaymentsFilters>) => void;
     onReset: () => void;
 }) => {
+    const user = useAuthStore((state) => state.user);
+    const authToken = useAuthStore((state) => state.token);
+    const isStoreAdmin = user?.roles?.includes('STORE_ADMIN') ?? false;
+    const sessionKey = `${authToken ?? ''}:${user?.id ?? ''}:${user?.store_id ?? user?.store?.id ?? ''}:${isStoreAdmin}`;
+    const optionsRequestId = useRef(0);
     const { token } = theme.useToken();
     const isMobile = useIsMobile();
     const [desktopForm] = Form.useForm<Values>();
@@ -159,24 +169,39 @@ export const ReceivedPaymentFilters = ({
     const [secondaryForm] = Form.useForm<Values>();
     const [mobileOpen, setMobileOpen] = useState(false);
     const [desktopOpen, setDesktopOpen] = useState(false);
-    const [options, setOptions] = useState<ReceivedPaymentFilterOptions>({
-        payment_methods: [],
-        collectors: [],
+    const [optionsState, setOptionsState] = useState({
+        sessionKey,
+        options: { payment_methods: [], collectors: [] } as ReceivedPaymentFilterOptions,
     });
+    const visibleOptions = optionsState.sessionKey === sessionKey
+        ? optionsState.options
+        : { payment_methods: [], collectors: [] };
     const debouncedChange = useMemo(
         () => debounce((values: Partial<Values>) => onChange(asPrimaryFilters(values)), 300),
         [onChange]
     );
     const appliedCount = Object.entries(filters).filter(
-        ([key, value]) => !['page', 'per_page'].includes(key) && Boolean(value)
+        ([key, value]) => !['page', 'per_page'].includes(key) && (isStoreAdmin || key !== 'collected_by') && Boolean(value)
     ).length;
-    const secondaryCount = secondaryKeys.filter((key) => Boolean(filters[key])).length;
+    const secondaryCount = secondaryKeys.filter((key) => (isStoreAdmin || key !== 'collected_by') && Boolean(filters[key])).length;
     useEffect(() => () => debouncedChange.cancel(), [debouncedChange]);
     useEffect(() => {
+        const requestId = ++optionsRequestId.current;
         void ReceivedPaymentsService.getFilterOptions()
-            .then(setOptions)
-            .catch(() => setOptions({ payment_methods: [], collectors: [] }));
-    }, []);
+            .then((result) => {
+                if (requestId === optionsRequestId.current) {
+                    setOptionsState({ sessionKey, options: result });
+                }
+            })
+            .catch(() => {
+                if (requestId === optionsRequestId.current) {
+                    setOptionsState({ sessionKey, options: { payment_methods: [], collectors: [] } });
+                }
+            });
+        return () => {
+            optionsRequestId.current += 1;
+        };
+    }, [sessionKey]);
     useEffect(() => {
         if (!isMobile) desktopForm.setFieldsValue(asValues(filters));
     }, [desktopForm, filters, isMobile]);
@@ -184,10 +209,12 @@ export const ReceivedPaymentFilters = ({
         if (mobileOpen) mobileForm.setFieldsValue(asValues(filters));
         if (desktopOpen) secondaryForm.setFieldsValue(asValues(filters));
     }, [filters, mobileForm, mobileOpen, secondaryForm, desktopOpen]);
-    const method = options.payment_methods.find(
+    const method = visibleOptions.payment_methods.find(
         (item) => item.id === filters.store_payment_method_id
     );
-    const collector = options.collectors.find((item) => item.id === filters.collected_by);
+    const collector = isStoreAdmin
+        ? visibleOptions.collectors.find((item) => item.id === filters.collected_by)
+        : undefined;
     const chips: {
         key: string;
         label: string;
@@ -243,7 +270,7 @@ export const ReceivedPaymentFilters = ({
             value: filters.status === 'active' ? 'Activo' : 'Revertido',
             clear: { status: undefined },
         });
-    if (filters.collected_by)
+    if (isStoreAdmin && filters.collected_by)
         chips.push({
             key: 'collected_by',
             label: 'Cobrado por',
@@ -286,12 +313,12 @@ export const ReceivedPaymentFilters = ({
     ) : null;
     const applyAdvanced = () => {
         debouncedChange.cancel();
-        onChange(asAdvancedFilters(secondaryForm.getFieldsValue()));
+        onChange(asAdvancedFilters(secondaryForm.getFieldsValue(), isStoreAdmin));
         setDesktopOpen(false);
     };
     const mobileApply = () => {
         debouncedChange.cancel();
-        onChange(asFilters(mobileForm.getFieldsValue()));
+        onChange(asFilters(mobileForm.getFieldsValue(), isStoreAdmin));
         setMobileOpen(false);
     };
     const advancedFooter = (
@@ -337,7 +364,7 @@ export const ReceivedPaymentFilters = ({
                 >
                     <Form form={mobileForm} layout="vertical">
                         <div className="grid grid-cols-1 gap-y-1">
-                            <FilterFields options={options} />
+                            <FilterFields options={visibleOptions} isStoreAdmin={isStoreAdmin} />
                         </div>
                     </Form>
                 </Drawer>
@@ -353,7 +380,7 @@ export const ReceivedPaymentFilters = ({
         >
             <div className="received-payment-desktop-toolbar">
                 <div className="received-payment-primary-filters">
-                    <FilterFields advanced={false} options={options} />
+                    <FilterFields advanced={false} options={visibleOptions} isStoreAdmin={isStoreAdmin} />
                 </div>
                 <div className="received-payment-filter-actions">
                     <div className="ant-form-item-label" aria-hidden="true">
@@ -395,7 +422,7 @@ export const ReceivedPaymentFilters = ({
                 footer={advancedFooter}
             >
                 <Form form={secondaryForm} layout="vertical">
-                    <FilterFields primary={false} options={options} />
+                    <FilterFields primary={false} options={visibleOptions} isStoreAdmin={isStoreAdmin} />
                 </Form>
             </Drawer>
             {chipsView}

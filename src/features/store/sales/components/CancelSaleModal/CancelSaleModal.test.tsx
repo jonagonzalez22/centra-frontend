@@ -28,6 +28,7 @@ const renderModal = (overrides: Partial<React.ComponentProps<typeof CancelSaleMo
         open: true,
         onClose: vi.fn(),
         onSuccess: vi.fn(),
+        onUnavailable: vi.fn(),
         ...overrides,
     };
 
@@ -125,28 +126,40 @@ test('uses the first backend field error for a 422 response without a message', 
     expect(await screen.findByText('La caja no está abierta.')).toBeInTheDocument();
 });
 
-test('treats a scoped sale 404 as functional and a generic 404 as technical', async () => {
+test('closes through the unavailable callback for a 404 response', async () => {
     const user = userEvent.setup();
-    vi.mocked(SalesService.cancelSale)
-        .mockRejectedValueOnce({
-            status: 404,
-            message: 'Venta no encontrada.',
-            errors: { id: ['La venta no existe o no pertenece a tu tienda.'] },
-        })
-        .mockRejectedValueOnce({ status: 404, message: 'Recurso no encontrado.' });
-    renderModal();
+    vi.mocked(SalesService.cancelSale).mockRejectedValue({ status: 404, message: 'Venta no encontrada.' });
+    const { props } = renderModal();
 
     await selectReason(user, 'Error de precio');
     await user.click(screen.getByRole('button', { name: 'Cancelar venta' }));
-    expect(await screen.findByText('Venta no encontrada.')).toBeInTheDocument();
 
+    await waitFor(() => expect(props.onUnavailable).toHaveBeenCalledOnce());
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(message.error).not.toHaveBeenCalled();
+});
+
+test('keeps the modal open and shows the ownership restriction without global feedback', async () => {
+    const user = userEvent.setup();
+    vi.mocked(SalesService.cancelSale).mockRejectedValue({
+        status: 403,
+        message: 'No se puede anular la venta.',
+        errors: {
+            sale: ['Esta venta requiere la intervención de un administrador de la tienda para poder anularse.'],
+        },
+    });
+    const { props } = renderModal();
+
+    await selectReason(user, 'Error de precio');
     await user.click(screen.getByRole('button', { name: 'Cancelar venta' }));
-    await waitFor(() =>
-        expect(message.error).toHaveBeenCalledWith(
-            'No se pudo completar la cancelación. Intentá nuevamente.'
+
+    expect(
+        await screen.findByText(
+            'Esta venta requiere la intervención de un administrador de la tienda para poder anularse.'
         )
-    );
-    expect(screen.queryByText('Recurso no encontrado.')).not.toBeInTheDocument();
+    ).toBeInTheDocument();
+    expect(props.onUnavailable).not.toHaveBeenCalled();
+    expect(message.error).not.toHaveBeenCalled();
 });
 
 test.each([

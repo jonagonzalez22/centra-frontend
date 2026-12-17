@@ -1,9 +1,10 @@
 import { Alert, Descriptions, Form, Input, message, Select } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/Button';
 import Modal from '@/components/Modal/Modal';
 import { formatCurrency } from '@/utils/formatters';
 import { paymentReversalReasons } from '../constants/payment-reversal-reasons';
+import { useAuthStore } from '@/store/useAuthStore.store';
 import type {
     ReceivedPayment,
     ReversePaymentPayload,
@@ -28,6 +29,7 @@ interface ReversePaymentModalProps {
     onClose: () => void;
     onSuccess: (payment: ReceivedPayment) => void | Promise<void>;
     onEligibilityError: () => void | Promise<void>;
+    onUnavailable: () => void | Promise<void>;
 }
 
 export const ReversePaymentModal = ({
@@ -36,7 +38,13 @@ export const ReversePaymentModal = ({
     onClose,
     onSuccess,
     onEligibilityError,
+    onUnavailable,
 }: ReversePaymentModalProps) => {
+    const user = useAuthStore((state) => state.user);
+    const token = useAuthStore((state) => state.token);
+    const sessionKey = `${token ?? ''}:${user?.id ?? ''}:${user?.store_id ?? user?.store?.id ?? ''}`;
+    const activeSessionKey = useRef(sessionKey);
+    activeSessionKey.current = sessionKey;
     const [form] = Form.useForm<ReversePaymentPayload>();
     const [submitting, setSubmitting] = useState(false);
     const [businessError, setBusinessError] = useState<string | null>(null);
@@ -68,15 +76,27 @@ export const ReversePaymentModal = ({
 
         setSubmitting(true);
         setBusinessError(null);
+        const requestSessionKey = sessionKey;
 
         try {
             const reversedPayment = await ReceivedPaymentsService.reversePayment(payment.id, values);
+            if (activeSessionKey.current !== requestSessionKey) return;
             await onSuccess(reversedPayment);
             message.success('Pago anulado correctamente.');
             form.resetFields();
             onClose();
         } catch (error) {
-            setBusinessError(errorMessage(error as ReversalApiError));
+            if (activeSessionKey.current !== requestSessionKey) return;
+            const reversalError = error as ReversalApiError;
+            if (reversalError.status === 404) {
+                await onUnavailable();
+                return;
+            }
+            if (reversalError.status === 403) {
+                message.error(reversalError.message || 'No tenés permiso para anular este pago.');
+                return;
+            }
+            setBusinessError(errorMessage(reversalError));
             await onEligibilityError();
         } finally {
             setSubmitting(false);

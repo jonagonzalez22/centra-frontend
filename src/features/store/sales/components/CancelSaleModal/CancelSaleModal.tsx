@@ -40,7 +40,7 @@ const businessErrorMessage = (error: CancellationApiError): string => {
 const isBusinessCancellationError = (error: CancellationApiError): boolean => {
     const { status, errors } = errorDetails(error);
 
-    if (status === 422) return true;
+    if (status === 403 || status === 422) return true;
 
     // SaleHistoryController identifies a scoped, missing sale with an `id` field error.
     // A generic 404 (route/resource unavailable) does not have that functional payload.
@@ -52,6 +52,7 @@ export interface CancelSaleModalProps {
     open: boolean;
     onClose: () => void;
     onSuccess: (saleId: string) => void | Promise<void>;
+    onUnavailable: () => void;
 }
 
 const resetCancellationForm = (form: FormInstance<CancelSaleDTO>, setBusinessError: (value: string | null) => void) => {
@@ -59,19 +60,24 @@ const resetCancellationForm = (form: FormInstance<CancelSaleDTO>, setBusinessErr
     setBusinessError(null);
 };
 
-export const CancelSaleModal = ({ sale, open, onClose, onSuccess }: CancelSaleModalProps) => {
+export const CancelSaleModal = ({ sale, open, onClose, onSuccess, onUnavailable }: CancelSaleModalProps) => {
     const [form] = Form.useForm<CancelSaleDTO>();
     const [submitting, setSubmitting] = useState(false);
     const [businessError, setBusinessError] = useState<string | null>(null);
+    const [paymentOwnershipRestricted, setPaymentOwnershipRestricted] = useState(false);
 
     useEffect(() => {
-        if (open) resetCancellationForm(form, setBusinessError);
+        if (open) {
+            resetCancellationForm(form, setBusinessError);
+            setPaymentOwnershipRestricted(false);
+        }
     }, [form, open, sale?.id]);
 
     const close = () => {
         if (submitting) return;
 
         resetCancellationForm(form, setBusinessError);
+        setPaymentOwnershipRestricted(false);
         onClose();
     };
 
@@ -79,6 +85,7 @@ export const CancelSaleModal = ({ sale, open, onClose, onSuccess }: CancelSaleMo
         if (!sale || submitting) return;
 
         setBusinessError(null);
+        setPaymentOwnershipRestricted(false);
 
         try {
             await form.validateFields();
@@ -97,8 +104,24 @@ export const CancelSaleModal = ({ sale, open, onClose, onSuccess }: CancelSaleMo
         } catch (error) {
             const cancellationError = error as CancellationApiError;
 
+            if (errorDetails(cancellationError).status === 404) {
+                onUnavailable();
+                return;
+            }
+
             if (isBusinessCancellationError(cancellationError)) {
-                setBusinessError(businessErrorMessage(cancellationError));
+                const details = errorDetails(cancellationError);
+                const isPaymentOwnershipRestriction =
+                    details.status === 403 &&
+                    Object.values(details.errors ?? {}).flat().some((value) =>
+                        value.includes('intervención de un administrador de la tienda')
+                    );
+                setPaymentOwnershipRestricted(isPaymentOwnershipRestriction);
+                setBusinessError(
+                    isPaymentOwnershipRestriction
+                        ? Object.values(details.errors ?? {}).flat()[0] ?? businessErrorMessage(cancellationError)
+                        : businessErrorMessage(cancellationError)
+                );
             } else {
                 message.error('No se pudo completar la cancelación. Intentá nuevamente.');
             }
@@ -131,7 +154,15 @@ export const CancelSaleModal = ({ sale, open, onClose, onSuccess }: CancelSaleMo
                 deshacer desde esta pantalla.
             </p>
             {businessError && (
-                <Alert className="mb-5" type="error" message={businessError} showIcon />
+                <Alert
+                    className="mb-5"
+                    type="error"
+                    message={
+                        paymentOwnershipRestricted ? 'No se puede anular la venta' : businessError
+                    }
+                    description={paymentOwnershipRestricted ? businessError : undefined}
+                    showIcon
+                />
             )}
             <Form form={form} layout="vertical">
                 <Form.Item
