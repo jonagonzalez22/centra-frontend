@@ -258,13 +258,14 @@ describe('PurchaseFormPage', () => {
 
         const quantityInput = screen.getByRole('spinbutton', { name: 'Cantidad de Cloro granel' });
         fireEvent.change(quantityInput, { target: { value: '0.1250' } });
-        expect(quantityInput).toHaveValue('0,125');
+        expect(quantityInput).toHaveValue('0.1250');
         fireEvent.change(quantityInput, { target: { value: '1,5' } });
         expect(quantityInput).toHaveValue('1,5');
         fireEvent.change(quantityInput, { target: { value: '2.5000' } });
         expect(screen.getByRole('spinbutton', { name: 'Cantidad de Cloro granel' })).toHaveValue(
-            '2,5'
+            '2.5000'
         );
+        fireEvent.blur(screen.getByRole('spinbutton', { name: 'Cantidad de Cloro granel' }));
         fireEvent.change(priceInput, { target: { value: '8.00' } });
         expect(await screen.findByText('$ 20,00')).toBeInTheDocument();
         fireEvent.change(screen.getByRole('textbox', { name: 'Notas' }), {

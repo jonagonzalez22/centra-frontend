@@ -5,6 +5,8 @@ import { calculatePOSTotals } from '../../utils/posTotals';
 import type { POSPayment, OperationResponse } from '../../interfaces/sale.interface';
 import { POSPaymentCheckout } from './POSPaymentCheckout';
 import { getCurrentSessionGeneration, isCurrentSession } from '@/security/sessionContext';
+import { calculatePOSPhysicalStockAvailability } from '../../utils/posPhysicalStockAvailability';
+import { commercialStockErrorPresentation } from '../../utils/stockErrorPresentation';
 
 interface POSPaymentModalProps {
     open: boolean;
@@ -20,10 +22,18 @@ export const POSPaymentModal: React.FC<POSPaymentModalProps> = ({ open, onClose,
     const customerDisplayName = usePOSStore((state) => state.customer_display_name);
     const requestedDeliveryDate = usePOSStore((state) => state.requested_delivery_date);
     const resetPOS = usePOSStore((state) => state.resetPOS);
+    const stockSourceAvailability = usePOSStore((state) => state.stock_source_availability);
+    const invalidQuantityDrafts = usePOSStore((state) => state.invalid_quantity_drafts);
     const { total, subtotal, discount } = calculatePOSTotals(items);
 
     const confirm = useCallback(
         async (payments: POSPayment[]) => {
+            if (
+                Object.keys(invalidQuantityDrafts).length > 0 ||
+                calculatePOSPhysicalStockAvailability(items, stockSourceAvailability).is_sufficient !== true
+            ) {
+                throw new Error('No hay stock disponible para los productos del carrito.');
+            }
             const generation = getCurrentSessionGeneration();
             const operation = await SalesService.createOperation({
                 type,
@@ -44,7 +54,7 @@ export const POSPaymentModal: React.FC<POSPaymentModalProps> = ({ open, onClose,
             resetPOS();
             onSuccess(operation);
         },
-        [customer, customerDisplayName, items, onSuccess, requestedDeliveryDate, resetPOS, type]
+        [customer, customerDisplayName, invalidQuantityDrafts, items, onSuccess, requestedDeliveryDate, resetPOS, stockSourceAvailability, type]
     );
 
     return (
@@ -57,6 +67,11 @@ export const POSPaymentModal: React.FC<POSPaymentModalProps> = ({ open, onClose,
             itemCount={items.length}
             confirmLabel={type === 'order' ? 'Registrar seña' : 'Cobrar'}
             requireFullPayment={type !== 'order'}
+            formatError={(error) =>
+                commercialStockErrorPresentation(error) ??
+                (error as { message?: string }).message ??
+                'No se pudo registrar la venta.'
+            }
             onClose={onClose}
             onConfirm={confirm}
         />

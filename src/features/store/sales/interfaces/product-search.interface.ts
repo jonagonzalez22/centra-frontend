@@ -1,8 +1,4 @@
-import type { DecimalString } from '@/types/decimal';
+import type { CommercialProductSearchItem } from '@/features/store/orders/interfaces/commercial-product.interface';
 
-export interface ProductSearchItem {
-  id: string;
-  name: string;
-  sku: string;
-  commercial_available_quantity: DecimalString;
-}
+/** Commercial catalogue contract reused by the POS search flow. */
+export type ProductSearchItem = CommercialProductSearchItem;

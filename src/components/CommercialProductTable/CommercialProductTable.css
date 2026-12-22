@@ -12,6 +12,11 @@
         min-height: 44px;
     }
 
+    .pos-cart-mobile .ant-input-number .ant-input {
+        height: 44px;
+        min-height: 44px;
+    }
+
     .pos-cart-mobile .ant-space-compact .ant-btn {
         min-width: 44px;
     }

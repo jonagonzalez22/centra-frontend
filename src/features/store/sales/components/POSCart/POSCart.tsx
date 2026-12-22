@@ -1,12 +1,15 @@
-import { Empty, Select, message } from 'antd';
-import { useState } from 'react';
+import { Empty, Select } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CommercialProductTable } from '@/components/CommercialProductTable';
 import { QuantityInput } from '@/components/QuantityInput';
 import { usePOSStore } from '../../stores/usePOSStore';
 import type { POSItem } from '../../interfaces/sale.interface';
+import type { LocalizedQuantityState } from '@/utils/localizedQuantity';
+import { parseLocalizedQuantityInput } from '@/utils/localizedQuantity';
 import { addDecimalStrings, compareDecimalStrings, formatQuantityWithUnit, isMultipleOfDecimalStrings, isPositiveDecimal } from '@/utils/quantity';
 import { formatDiscountPercentage } from '@/features/store/price-lists/types/priceList.types';
 import { formatCurrencyWithCents } from '@/utils/formatters';
+import { calculatePOSPhysicalStockAvailability } from '../../utils/posPhysicalStockAvailability';
 import '@/components/CommercialProductTable/CommercialProductTable.css';
 
 type POSCartTableItem = Omit<POSItem, 'price' | 'subtotal'> & {
@@ -25,25 +28,77 @@ export const POSCart: React.FC = () => {
   const removeItem = usePOSStore((s) => s.removeItem);
   const priceLists = usePOSStore((s) => s.available_price_lists);
   const changeItemPriceList = usePOSStore((s) => s.changeItemPriceList);
+  const setQuantityDraftError = usePOSStore((s) => s.setQuantityDraftError);
+  const invalidQuantityDrafts = usePOSStore((s) => s.invalid_quantity_drafts);
+  const stockSourceAvailability = usePOSStore((s) => s.stock_source_availability);
   const [quantityInputs, setQuantityInputs] = useState<Record<string, string>>({});
+  const physicalAvailability = useMemo(
+    () => calculatePOSPhysicalStockAvailability(items, stockSourceAvailability),
+    [items, stockSourceAvailability],
+  );
+  const physicalLineById = useMemo(
+    () => new Map(physicalAvailability.lines.map((line) => [line.line_id, line])),
+    [physicalAvailability.lines],
+  );
+
+  const quantityError = useCallback((item: POSItem, value: string | null): string | null => {
+    if (value === null) return 'Ingresá una cantidad válida.';
+    try {
+      if (!isPositiveDecimal(value)) {
+        return 'La cantidad debe ser mayor a cero.';
+      }
+      if (!isMultipleOfDecimalStrings(value, item.sale_quantity_step)) {
+        return item.sale_quantity_step === '1.0000'
+          ? 'Este producto se vende por unidad.'
+          : `Este producto se vende en cantidades de ${formatQuantityWithUnit(item.sale_quantity_step, item.stock_measurement_unit_symbol)}.`;
+      }
+      const physicalLine = physicalLineById.get(item.line_key);
+      const maximum = physicalLine?.maximum_commercial_quantity;
+      if (maximum === null || maximum === undefined) {
+        return 'No hay stock disponible para este producto.';
+      }
+      if (compareDecimalStrings(value, maximum) > 0) {
+        if (!isPositiveDecimal(maximum)) return 'No hay stock disponible para este producto.';
+        return `Stock insuficiente. Podés ingresar hasta ${formatQuantityWithUnit(maximum, item.stock_measurement_unit_symbol)}.`;
+      }
+      return null;
+    } catch {
+      return 'Ingresá una cantidad válida.';
+    }
+  }, [physicalLineById]);
+
+  useEffect(() => {
+    for (const [lineKey, draft] of Object.entries(quantityInputs)) {
+      const item = items.find((candidate) => candidate.line_key === lineKey);
+      if (!item) continue;
+      const state = parseLocalizedQuantityInput(draft);
+      setQuantityDraftError(
+        lineKey,
+        state.kind === 'valid' ? quantityError(item, state.value) : 'Ingresá una cantidad válida.',
+      );
+    }
+  }, [items, physicalAvailability, quantityError, quantityInputs, setQuantityDraftError]);
 
   const changeQuantity = (item: POSItem, value: string | null) => {
-    if (value === null) return;
-    try {
-      if (!isPositiveDecimal(value) || !isMultipleOfDecimalStrings(value, item.sale_quantity_step)) {
-        message.error(item.sale_quantity_step === '1.0000'
-          ? 'Este producto se vende por unidad.'
-          : `Este producto se vende en cantidades de ${formatQuantityWithUnit(item.sale_quantity_step, item.stock_measurement_unit_symbol)}.`);
-        return;
-      }
-      if (compareDecimalStrings(value, item.commercial_available_quantity) > 0) {
-        message.error(`Disponible: ${formatQuantityWithUnit(item.commercial_available_quantity, item.stock_measurement_unit_symbol)}.`);
-        return;
-      }
-      updateQuantity(item.line_key, value);
-    } catch {
-      message.error('Ingresá una cantidad válida.');
+    const error = quantityError(item, value);
+    setQuantityDraftError(item.line_key, error);
+    if (error || value === null) {
+      return false;
     }
+    return updateQuantity(item.line_key, value);
+  };
+
+  const handleQuantityStateChange = (item: POSItem, state: LocalizedQuantityState) => {
+    const error = state.kind === 'valid'
+      ? quantityError(item, state.value)
+      : state.kind === 'empty'
+        ? 'La cantidad es obligatoria.'
+        : state.kind === 'incomplete'
+          ? 'Ingresá una cantidad válida.'
+          : state.reason === 'precision'
+            ? 'La cantidad admite hasta 4 decimales.'
+            : 'Ingresá una cantidad válida.';
+    setQuantityDraftError(item.line_key, error);
   };
 
   const changePriceList = (item: POSItem, value: string) => {
@@ -61,6 +116,8 @@ export const POSCart: React.FC = () => {
       delete next[nextLineKey];
       return next;
     });
+    setQuantityDraftError(item.line_key, null);
+    setQuantityDraftError(nextLineKey, null);
   };
 
   const priceListSelector = (
@@ -85,27 +142,42 @@ export const POSCart: React.FC = () => {
   );
 
   const quantityInput = (record: POSItem, className: string, unitClassName: string) => {
-    const canDecrease = compareDecimalStrings(record.quantity, record.sale_quantity_step) > 0;
-    const nextQuantity = addDecimalStrings(record.quantity, record.sale_quantity_step);
-    const canIncrease = compareDecimalStrings(nextQuantity, record.commercial_available_quantity) <= 0;
+    const effectiveQuantity = quantityInputs[record.line_key] || record.quantity;
+    const dynamicMaximum = physicalLineById.get(record.line_key)?.maximum_commercial_quantity ?? null;
+    const canDecrease = compareDecimalStrings(effectiveQuantity, record.sale_quantity_step) > 0;
+    const nextQuantity = addDecimalStrings(effectiveQuantity, record.sale_quantity_step);
+    const canIncrease = dynamicMaximum !== null &&
+      physicalAvailability.is_sufficient === true &&
+      compareDecimalStrings(nextQuantity, dynamicMaximum) <= 0;
+    const stepQuantity = (value: string, direction: 1 | -1) => {
+      const nextValue = addDecimalStrings(value, direction === 1 ? record.sale_quantity_step : `-${record.sale_quantity_step}`);
+      if (!changeQuantity(record, nextValue)) return;
+      setQuantityInputs((current) => {
+        const next = { ...current };
+        delete next[record.line_key];
+        return next;
+      });
+    };
 
-    return <QuantityInput
+    return <div>
+      <QuantityInput
       ariaLabel={`Cantidad de ${record.name}`}
       value={quantityInputs[record.line_key] ?? record.quantity}
       min={record.sale_quantity_step}
-      max={record.commercial_available_quantity}
+      max={dynamicMaximum ?? undefined}
       step={record.sale_quantity_step}
       onChange={(value) => setQuantityInputs((current) => ({ ...current, [record.line_key]: value ?? '' }))}
-      onCommit={() => {
-        changeQuantity(record, quantityInputs[record.line_key] ?? record.quantity);
+      onStateChange={(state) => handleQuantityStateChange(record, state)}
+      onCommit={(state) => {
+        if (state.kind !== 'valid' || !changeQuantity(record, state.value)) return;
         setQuantityInputs((current) => {
           const next = { ...current };
           delete next[record.line_key];
           return next;
         });
       }}
-      onDecrease={() => changeQuantity(record, addDecimalStrings(record.quantity, `-${record.sale_quantity_step}`))}
-      onIncrease={() => changeQuantity(record, nextQuantity)}
+      onDecrease={(value) => stepQuantity(value, -1)}
+      onIncrease={(value) => stepQuantity(value, 1)}
       decreaseAriaLabel={`Reducir cantidad de ${record.name}`}
       increaseAriaLabel={`Aumentar cantidad de ${record.name}`}
       decreaseDisabled={!canDecrease}
@@ -113,7 +185,13 @@ export const POSCart: React.FC = () => {
       unitSymbol={record.stock_measurement_unit_symbol}
       unitClassName={unitClassName}
       className={className}
-    />;
+      />
+      {invalidQuantityDrafts[record.line_key] && (
+        <div className="mt-1 text-xs text-red-600" role="alert">
+          {invalidQuantityDrafts[record.line_key]}
+        </div>
+      )}
+    </div>;
   };
 
   if (items.length === 0) {

@@ -64,13 +64,184 @@ describe('StockAdjustmentModal', () => {
 
     it('formats the quantity input with up to four exact decimal places', async () => {
         renderModal();
-        const quantity = screen.getByRole('spinbutton', { name: 'Cantidad del ajuste' });
+        const quantity = screen.getByRole('textbox', { name: 'Cantidad del ajuste' });
 
-        fireEvent.change(quantity, { target: { value: '2.5000' } });
+        fireEvent.change(quantity, { target: { value: '2,5' } });
         fireEvent.blur(quantity);
 
         await waitFor(() => expect(quantity).toHaveValue('2,5'));
         expect(screen.getByText('L')).toBeInTheDocument();
+    });
+
+    it.each([
+        ['1000', '1.000', '1.010 L', '1000.0000'],
+        ['1500', '1.500', '1.510 L', '1500.0000'],
+        ['1500,5', '1.500,5', '1.510,5 L', '1500.5000'],
+        ['1.500,5', '1.500,5', '1.510,5 L', '1500.5000'],
+        ['0,125', '0,125', '10,125 L', '0.1250'],
+    ])('keeps %s consistent after blur in display, preview and payload', async (entered, display, result, payload) => {
+        vi.mocked(InventoryMovementsService.create).mockResolvedValue({} as never);
+        renderModal();
+
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tipo de Ajuste' }));
+        fireEvent.click(await screen.findByText('Entrada'));
+        const quantity = screen.getByRole('textbox', { name: 'Cantidad del ajuste' });
+        fireEvent.change(quantity, { target: { value: entered } });
+        fireEvent.blur(quantity);
+        fireEvent.change(screen.getByRole('textbox', { name: 'Motivo / Concepto' }), {
+            target: { value: 'Reposición física' },
+        });
+
+        expect(quantity).toHaveValue(display);
+        await waitFor(() => expect(screen.getByText(result)).toBeInTheDocument());
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+
+        await waitFor(() =>
+            expect(InventoryMovementsService.create).toHaveBeenCalledWith(
+                expect.objectContaining({ quantity: payload })
+            )
+        );
+    });
+
+    it('edits a grouped quantity without changing its magnitude across focus and blur cycles', async () => {
+        vi.mocked(InventoryMovementsService.create).mockResolvedValue({} as never);
+        renderModal();
+
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tipo de Ajuste' }));
+        fireEvent.click(await screen.findByText('Entrada'));
+        const quantity = screen.getByRole('textbox', { name: 'Cantidad del ajuste' });
+        fireEvent.change(quantity, { target: { value: '1500' } });
+        fireEvent.blur(quantity);
+        expect(quantity).toHaveValue('1.500');
+
+        fireEvent.focus(quantity);
+        expect(quantity).toHaveValue('1500');
+        fireEvent.change(quantity, { target: { value: '1501' } });
+        fireEvent.blur(quantity);
+        expect(quantity).toHaveValue('1.501');
+        await waitFor(() => expect(screen.getByText('1.511 L')).toBeInTheDocument());
+
+        fireEvent.change(screen.getByRole('textbox', { name: 'Motivo / Concepto' }), {
+            target: { value: 'Corrección' },
+        });
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Guardar' })).toBeEnabled());
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+        await waitFor(() =>
+            expect(InventoryMovementsService.create).toHaveBeenCalledWith(
+                expect.objectContaining({ quantity: '1501.0000' })
+            )
+        );
+    }, 10000);
+
+    it('keeps the modal usable when the quantity is cleared or incomplete', async () => {
+        renderModal();
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tipo de Ajuste' }));
+        fireEvent.click(await screen.findByText('Entrada'));
+        const quantity = screen.getByRole('textbox', { name: 'Cantidad del ajuste' });
+        const concept = screen.getByRole('textbox', { name: 'Motivo / Concepto' });
+        fireEvent.change(concept, { target: { value: 'Mantener motivo' } });
+        fireEvent.change(quantity, { target: { value: '1500' } });
+        fireEvent.change(quantity, { target: { value: '' } });
+
+        expect(quantity).toHaveValue('');
+        expect(screen.getAllByText('10 L')).toHaveLength(2);
+        expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
+        expect(concept).toHaveValue('Mantener motivo');
+
+        fireEvent.change(quantity, { target: { value: '1,' } });
+        fireEvent.blur(quantity);
+        await waitFor(() => expect(screen.getByText('Ingresá una cantidad válida.')).toBeInTheDocument());
+        expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
+
+        fireEvent.focus(quantity);
+        fireEvent.change(quantity, { target: { value: '1,5' } });
+        fireEvent.blur(quantity);
+        expect(screen.getByText('11,5 L')).toBeInTheDocument();
+        expect(concept).toHaveValue('Mantener motivo');
+    });
+
+    it('previews output against available stock and keeps a reserved stock product consistent', async () => {
+        renderModal(product({ stock: '48.0000', stock_reserved: '19.0000', available_stock: '29.0000' }));
+
+        expect(screen.getAllByText('29 L')).toHaveLength(2);
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tipo de Ajuste' }));
+        fireEvent.click(await screen.findByText('Salida'));
+        fireEvent.change(screen.getByRole('textbox', { name: 'Cantidad del ajuste' }), {
+            target: { value: '1' },
+        });
+
+        await waitFor(() => expect(screen.getByText('28 L')).toBeInTheDocument());
+    });
+
+    it.each([
+        ['1.5', '1,5', '30,5 L', '1.5000'],
+        ['1.50', '1,5', '30,5 L', '1.5000'],
+        ['1.500', '1.500', '1.529 L', '1500.0000'],
+        ['12.5', '12,5', '41,5 L', '12.5000'],
+        ['12.500', '12.500', '12.529 L', '12500.0000'],
+        ['1500.125', '1.500,125', '1.529,125 L', '1500.1250'],
+        ['1.500,5', '1.500,5', '1.529,5 L', '1500.5000'],
+    ])('keeps point input %s aligned with preview and payload', async (entered, display, result, payload) => {
+        vi.mocked(InventoryMovementsService.create).mockResolvedValue({} as never);
+        renderModal(product({ available_stock: '29.0000' }));
+
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tipo de Ajuste' }));
+        fireEvent.click(await screen.findByText('Entrada'));
+        const quantity = screen.getByRole('textbox', { name: 'Cantidad del ajuste' });
+        fireEvent.change(quantity, { target: { value: entered } });
+        fireEvent.blur(quantity);
+        fireEvent.change(screen.getByRole('textbox', { name: 'Motivo / Concepto' }), {
+            target: { value: 'Corrección decimal' },
+        });
+
+        expect(quantity).toHaveValue(display);
+        await waitFor(() => expect(screen.getByText(result)).toBeInTheDocument());
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+        await waitFor(() =>
+            expect(InventoryMovementsService.create).toHaveBeenCalledWith(
+                expect.objectContaining({ quantity: payload })
+            )
+        );
+    }, 10000);
+
+    it('does not show concept errors while quantity is edited and keeps a single quantity error', async () => {
+        renderModal();
+        const quantity = screen.getByRole('textbox', { name: 'Cantidad del ajuste' });
+
+        fireEvent.change(quantity, { target: { value: '1.5' } });
+        expect(screen.queryByText('El concepto es obligatorio.')).not.toBeInTheDocument();
+
+        fireEvent.change(quantity, { target: { value: '1,23456' } });
+        fireEvent.blur(quantity);
+
+        await waitFor(() =>
+            expect(screen.getByText('La cantidad admite hasta 4 decimales.')).toBeInTheDocument()
+        );
+        expect(screen.queryByText('La cantidad es obligatoria.')).not.toBeInTheDocument();
+        expect(screen.queryByText('Ingresá una cantidad válida.')).not.toBeInTheDocument();
+        expect(screen.queryByText('El concepto es obligatorio.')).not.toBeInTheDocument();
+    });
+
+    it('uses the canonical quantity when saving without a preceding blur', async () => {
+        vi.mocked(InventoryMovementsService.create).mockResolvedValue({} as never);
+        renderModal(product({ available_stock: '29.0000' }));
+
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tipo de Ajuste' }));
+        fireEvent.click(await screen.findByText('Entrada'));
+        fireEvent.change(screen.getByRole('textbox', { name: 'Cantidad del ajuste' }), {
+            target: { value: '12.5' },
+        });
+        fireEvent.change(screen.getByRole('textbox', { name: 'Motivo / Concepto' }), {
+            target: { value: 'Guardado inmediato' },
+        });
+
+        await waitFor(() => expect(screen.getByText('41,5 L')).toBeInTheDocument());
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+        await waitFor(() =>
+            expect(InventoryMovementsService.create).toHaveBeenCalledWith(
+                expect.objectContaining({ quantity: '12.5000' })
+            )
+        );
     });
 
     it('clears the required concept error when a valid value is entered', async () => {
@@ -96,7 +267,7 @@ describe('StockAdjustmentModal', () => {
 
         fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tipo de Ajuste' }));
         fireEvent.click(await screen.findByText('Entrada'));
-        fireEvent.change(screen.getByRole('spinbutton', { name: 'Cantidad del ajuste' }), {
+        fireEvent.change(screen.getByRole('textbox', { name: 'Cantidad del ajuste' }), {
             target: { value: '0.1250' },
         });
         fireEvent.change(screen.getByRole('textbox', { name: 'Motivo / Concepto' }), {
@@ -125,7 +296,7 @@ describe('StockAdjustmentModal', () => {
 
         fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tipo de Ajuste' }));
         fireEvent.click(await screen.findByText('Entrada'));
-        fireEvent.change(screen.getByRole('spinbutton', { name: 'Cantidad del ajuste' }), {
+        fireEvent.change(screen.getByRole('textbox', { name: 'Cantidad del ajuste' }), {
             target: { value: '1' },
         });
 
@@ -147,7 +318,7 @@ describe('StockAdjustmentModal', () => {
 
         fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tipo de Ajuste' }));
         fireEvent.click(await screen.findByText('Salida'));
-        fireEvent.change(screen.getByRole('spinbutton', { name: 'Cantidad del ajuste' }), {
+        fireEvent.change(screen.getByRole('textbox', { name: 'Cantidad del ajuste' }), {
             target: { value: '1' },
         });
 
@@ -162,7 +333,7 @@ describe('StockAdjustmentModal', () => {
 
         fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tipo de Ajuste' }));
         fireEvent.click(await screen.findByText('Entrada'));
-        fireEvent.change(screen.getByRole('spinbutton', { name: 'Cantidad del ajuste' }), {
+        fireEvent.change(screen.getByRole('textbox', { name: 'Cantidad del ajuste' }), {
             target: { value: '2' },
         });
         fireEvent.change(
@@ -183,6 +354,7 @@ describe('StockAdjustmentModal', () => {
         expect(
             screen.getByText('Usa este importe como nuevo costo del producto.')
         ).toBeInTheDocument();
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Guardar' })).toBeEnabled());
         fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
 
         await waitFor(() =>

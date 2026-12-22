@@ -46,6 +46,7 @@ describe('usePOSStore commercial quantities', () => {
     const bulkProduct = {
         id: 'bulk-1', name: 'Harina', sku: 'HAR-1', barcode: null, price: 4400,
         commercial_available_quantity: '1.2500', sale_quantity_step: '0.2500', stock_measurement_unit_symbol: 'kg',
+        stock_source_id: 'bulk-1', stock_source_available_stock: '1.2500', stock_consumption_quantity: '1.0000',
     };
 
     beforeEach(() => usePOSStore.getState().resetPOS());
@@ -83,6 +84,7 @@ describe('usePOSStore POS line price lists', () => {
         id: 'paper-1', name: 'Papel higiénico', sku: 'PAP-1', barcode: null, price: 25000,
         commercial_available_quantity: '10.0000', sale_quantity_step: '1.0000',
         stock_measurement_unit_symbol: 'u',
+        stock_source_id: 'paper-source', stock_source_available_stock: '100.0000', stock_consumption_quantity: '1.0000',
     };
     const wholesale = {
         id: 'wholesale-id', name: 'Mayorista', discount_percentage: '10.00', is_active: true,
@@ -208,5 +210,44 @@ describe('usePOSStore POS line price lists', () => {
         expect(usePOSStore.getState().items[1]).toMatchObject({
             line_key: `${product.id}:${wholesale.id}`, price_list_id: wholesale.id,
         });
+    });
+});
+
+describe('usePOSStore shared physical availability', () => {
+    const bulk = {
+        id: 'bulk', name: 'Granel', sku: 'GR-1', barcode: null, price: 100,
+        commercial_available_quantity: '10000.1250', sale_quantity_step: '0.5000', stock_measurement_unit_symbol: 'L',
+        stock_source_id: 'source-A', stock_source_available_stock: '10000.1250', stock_consumption_quantity: '1.0000',
+    };
+    const bottle = {
+        id: 'bottle', name: 'Botella', sku: 'BO-1', barcode: null, price: 50,
+        commercial_available_quantity: '80001.0000', sale_quantity_step: '1.0000', stock_measurement_unit_symbol: 'u',
+        stock_source_id: 'source-A', stock_source_available_stock: '10000.1250', stock_consumption_quantity: '0.1250',
+    };
+
+    beforeEach(() => usePOSStore.getState().resetPOS());
+
+    test('rejects an accumulated addition and retains existing quantities', () => {
+        usePOSStore.getState().addItem({ ...bulk, stock_source_response_sequence: 1 });
+        usePOSStore.getState().updateQuantity('bulk:common', '10000.0000');
+        usePOSStore.getState().addItem({ ...bottle, stock_source_response_sequence: 2 });
+        expect(usePOSStore.getState().addItem({ ...bottle, stock_source_response_sequence: 3 })).toBe(false);
+        expect(usePOSStore.getState().items.map((item) => item.quantity)).toEqual(['10000.0000', '1.0000']);
+    });
+
+    test('keeps a newer source snapshot when an older response arrives later', () => {
+        usePOSStore.getState().addItem({ ...bottle, stock_source_available_stock: '10.0000', stock_source_response_sequence: 2 });
+        usePOSStore.getState().addItem({ ...bottle, stock_source_available_stock: '100.0000', stock_source_response_sequence: 1 });
+        expect(usePOSStore.getState().stock_source_availability['source-A']).toEqual({
+            available_stock: '10.0000', response_sequence: 2,
+        });
+    });
+
+    test('permits reductions while a newer physical snapshot leaves the cart exceeded', () => {
+        usePOSStore.getState().addItem({ ...bulk, stock_source_response_sequence: 1 });
+        usePOSStore.getState().updateQuantity('bulk:common', '90.0000');
+        usePOSStore.getState().addItem({ ...bulk, stock_source_available_stock: '70.0000', stock_source_response_sequence: 2 });
+        expect(usePOSStore.getState().updateQuantity('bulk:common', '80.0000')).toBe(true);
+        expect(usePOSStore.getState().updateQuantity('bulk:common', '70.0000')).toBe(true);
     });
 });

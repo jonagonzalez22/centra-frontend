@@ -5,9 +5,11 @@ import {
     formatQuantityForDisplay,
     formatQuantityWithUnit,
     floorToMultipleDecimalStrings,
+    floorDivideDecimalStrings,
     isMultipleOfDecimalStrings,
     isPositiveDecimal,
     isZeroDecimal,
+    multiplyDecimalStrings,
     normalizeDecimalString,
     subtractDecimalStrings,
 } from './quantity';
@@ -26,6 +28,13 @@ describe('quantity helpers', () => {
         expect(isPositiveDecimal('0.0001')).toBe(true);
     });
 
+    it('matches the backend fixed-scale multiplication rule', () => {
+        expect(multiplyDecimalStrings('2.3750', '5.0000')).toBe('11.8750');
+        expect(() => multiplyDecimalStrings('0.1250', '0.1250')).toThrow(
+            'excede la precisión de cuatro posiciones decimales',
+        );
+    });
+
     it('handles commercial steps exactly', () => {
         expect(isMultipleOfDecimalStrings('4.0000', '1.0000')).toBe(true);
         expect(isMultipleOfDecimalStrings('1.2500', '0.2500')).toBe(true);
@@ -34,6 +43,7 @@ describe('quantity helpers', () => {
         expect(isMultipleOfDecimalStrings('0.0300', '0.0100')).toBe(true);
         expect(addDecimalStrings('0.2500', '0.2500')).toBe('0.5000');
         expect(floorToMultipleDecimalStrings('1.3900', '0.2500')).toBe('1.2500');
+        expect(floorDivideDecimalStrings('3.6250', '0.1250')).toBe('29.0000');
     });
 
     it('formats quantities without exposing trailing zeroes', () => {

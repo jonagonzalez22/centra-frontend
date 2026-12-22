@@ -18,6 +18,11 @@ beforeEach(() => {
         barcode: null,
         price: 1000,
         available_stock: '10.0000',
+        commercial_available_quantity: '10.0000',
+        sale_quantity_step: '1.0000',
+        stock_source_id: 'product-1',
+        stock_source_available_stock: '10.0000',
+        stock_consumption_quantity: '1.0000',
     });
     vi.mocked(SalesService.getPaymentMethods).mockResolvedValue([
         {
@@ -106,6 +111,34 @@ test('keeps insufficient cash as a partial amount and does not submit a sale', a
     expect(screen.getByRole('button', { name: /Cobrar/ })).toBeDisabled();
 });
 
+test('uses the structured stock contract and preserves the payment form after a rejected sale', async () => {
+    const user = userEvent.setup();
+    vi.mocked(SalesService.createOperation).mockRejectedValueOnce({
+        status: 422,
+        message: 'Stock insuficiente para los productos que consumen Martillo. (and 1 more error)',
+        errors: {
+            items: ['Stock insuficiente para los productos que consumen Martillo.'],
+            stock_sources: ['Martillo'],
+        },
+    });
+    render(<POSPaymentModal open onClose={vi.fn()} onSuccess={vi.fn()} />);
+
+    await waitFor(() => expect(SalesService.getPaymentMethods).toHaveBeenCalled());
+    await user.click(screen.getByRole('combobox'));
+    await user.click(await screen.findByText('Efectivo'));
+    await user.type(screen.getByRole('spinbutton', { name: 'Efectivo recibido' }), '1000');
+    await user.click(screen.getByRole('button', { name: /Cobrar/ }));
+
+    await waitFor(() =>
+        expect(
+            screen.getByText('Stock insuficiente de Martillo. Revisá las cantidades ingresadas.')
+        ).toBeInTheDocument()
+    );
+    expect(screen.queryByText(/and 1 more error/)).not.toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: 'Efectivo recibido' })).not.toHaveValue('');
+    expect(usePOSStore.getState().items).toHaveLength(1);
+});
+
 test('preserves POS order deposits without requiring the full order total', async () => {
     const user = userEvent.setup();
     usePOSStore.setState({ type: 'order' });
@@ -180,6 +213,10 @@ test('applies cash only to the balance after a transfer in mixed payments', asyn
     const user = userEvent.setup();
     usePOSStore.setState((state) => ({
         items: state.items.map((item) => ({ ...item, quantity: '20.0000', subtotal: 20000 })),
+        stock_source_availability: {
+            ...state.stock_source_availability,
+            'product-1': { available_stock: '20.0000', response_sequence: 1 },
+        },
     }));
     render(<POSPaymentModal open onClose={vi.fn()} onSuccess={vi.fn()} />);
 

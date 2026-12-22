@@ -45,6 +45,20 @@ export function subtractDecimalStrings(left: DecimalString | number, right: Deci
     return fromScaled(toScaled(left) - toScaled(right));
 }
 
+/**
+ * Multiplies quantities with the same exact four-place persistence rule as
+ * the backend QuantityMath: results needing more than four places are invalid.
+ */
+export function multiplyDecimalStrings(left: DecimalString | number, right: DecimalString | number): DecimalString {
+    const product = toScaled(left) * toScaled(right);
+
+    if (product % FACTOR !== 0n) {
+        throw new Error('El resultado excede la precisión de cuatro posiciones decimales para cantidades.');
+    }
+
+    return fromScaled(product / FACTOR);
+}
+
 export function minDecimalStrings(left: DecimalString | number, right: DecimalString | number): DecimalString {
     return compareDecimalStrings(left, right) <= 0 ? normalizeDecimalString(left) : normalizeDecimalString(right);
 }
@@ -89,6 +103,22 @@ export function floorToMultipleDecimalStrings(
     }
 
     return fromScaled((scaledValue / scaledStep) * scaledStep);
+}
+
+/** Floors a non-negative exact decimal division, matching QuantityMath::floorDivide. */
+export function floorDivideDecimalStrings(
+    dividend: DecimalString | number,
+    divisor: DecimalString | number,
+): DecimalString {
+    const scaledDividend = toScaled(dividend);
+    const scaledDivisor = toScaled(divisor);
+
+    if (scaledDivisor <= 0n) {
+        throw new Error('El divisor de cantidad debe ser mayor a cero.');
+    }
+
+    const quotient = scaledDividend < 0n ? 0n : scaledDividend / scaledDivisor;
+    return `${quotient.toString()}.0000`;
 }
 
 /** Human-oriented display; domain values stay fixed-scale DecimalString. */

@@ -6,13 +6,14 @@ import InputField from '@/components/InputField/InputField';
 import Input from '@/components/Input/Input';
 import SelectField from '@/components/SelectField/SelectField';
 import { Button } from '@/components/Button';
+import { LocalizedQuantityField } from '@/components/LocalizedQuantityField';
 import { requiredStringRules } from '@/utils/validationRules';
 import type { ApiError } from '@/interfaces/ApiErrors.interface';
 import type { CreateProductDto, MeasurementUnit, Product, ProductSourceCandidate, InitialProductSupplierDto } from '../../interfaces/product.interface';
 import type { Category } from '@/features/store/categories/interfaces/category.interface';
 import './ProductForm.css';
 import type { DecimalString } from '@/types/decimal';
-import { compareDecimalStrings, formatQuantityForDisplay, normalizeDecimalString } from '@/utils/quantity';
+import { compareDecimalStrings, normalizeDecimalString } from '@/utils/quantity';
 import { buildStockConsumptionDescription, sourceOptionMatches } from '../../utils/stockSourcePresentation';
 import type { ProductBrand } from '../../interfaces/product.interface';
 import type { Supplier } from '@/features/store/suppliers/suppliers.service';
@@ -81,12 +82,6 @@ const buildMeasurementUnitOptions = (units: MeasurementUnit[]) =>
         label: `${unit.name} (${unit.symbol})`,
         value: unit.id,
     }));
-
-const parseFormattedQuantity = (value: string | undefined): string => {
-    const raw = value ?? '';
-
-    return raw.includes(',') ? raw.replace(/\./g, '').replace(',', '.') : raw;
-};
 
 const saleQuantityStepRules = [
     { required: true, message: 'El paso de venta es obligatorio.' },
@@ -274,14 +269,10 @@ export const ProductForm = ({
                                     ? `La unidad de consumo es ${selectedSource.stock_measurement_unit?.symbol ?? 'la unidad de la fuente'}.`
                                     : 'Seleccioná una fuente para ver su unidad.'}
                             >
-                                <InputNumber<string>
-                                    stringMode
-                                    min="0.0001"
-                                    precision={4}
-                                    step="1"
-                                    style={{ width: '100%' }}
-                                    parser={parseFormattedQuantity}
-                                    formatter={(value) => value ? formatQuantityForDisplay(value) : ''}
+                                <LocalizedQuantityField
+                                    ariaLabel="Consumo de stock por unidad vendida"
+                                    placeholder="1"
+                                    className="w-full"
                                 />
                             </Form.Item>
                         </div>
@@ -521,16 +512,11 @@ export const ProductForm = ({
                             label="Stock Inicial"
                             rules={requiredNumberRules('El stock inicial')}
                         >
-                            <InputNumber<string>
-                                stringMode
+                            <LocalizedQuantityField
+                                ariaLabel="Stock inicial"
                                 placeholder="0"
-                                style={{ width: '100%' }}
-                                min="0"
-                                precision={4}
-                                step="1"
-                                formatter={(value) => value ? formatQuantityForDisplay(value) : ''}
-                                parser={parseFormattedQuantity}
                                 disabled={isDisabled}
+                                className="w-full"
                             />
                         </Form.Item>
                     </div>
@@ -545,16 +531,11 @@ export const ProductForm = ({
                             label="Stock Mínimo"
                             rules={requiredNumberRules('El stock mínimo')}
                         >
-                            <InputNumber<string>
-                                stringMode
+                            <LocalizedQuantityField
+                                ariaLabel="Stock mínimo"
                                 placeholder="0"
-                                style={{ width: '100%' }}
-                                min="0"
-                                precision={4}
-                                step="1"
-                                formatter={(value) => value ? formatQuantityForDisplay(value) : ''}
-                                parser={parseFormattedQuantity}
                                 disabled={isDisabled}
+                                className="w-full"
                             />
                         </Form.Item>
                     </div>
@@ -577,16 +558,11 @@ export const ProductForm = ({
                         extra="Define la cantidad mínima en la que se puede vender o pedir este producto."
                         rules={saleQuantityStepRules}
                     >
-                        <InputNumber<string>
-                            stringMode
+                        <LocalizedQuantityField
+                            ariaLabel="Cantidad mínima de venta"
                             placeholder="1"
-                            style={{ width: '100%' }}
-                            min="0.0001"
-                            precision={4}
-                            step="1"
-                            formatter={(value) => value ? formatQuantityForDisplay(value) : ''}
-                            parser={parseFormattedQuantity}
                             disabled={isDisabled}
+                            className="w-full"
                         />
                     </Form.Item>
                 </div>

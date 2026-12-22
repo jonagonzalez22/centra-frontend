@@ -300,20 +300,14 @@ export const BudgetEditorPage = () => {
             min={line.step}
             step={line.step}
             unitSymbol={line.unit}
-            onChange={(value) => {
-                if (!value) return;
-                setHasUnsavedChanges(true);
-                setLines((current) =>
-                    current.map((item) =>
-                        item.key === line.key ? { ...item, quantity: value } : item
-                    )
-                );
+            onChange={() => undefined}
+            onCommit={(state) => {
+                if (state.kind === 'valid') changeQuantity(line, state.value);
             }}
-            onCommit={() => changeQuantity(line, line.quantity)}
-            onDecrease={() =>
-                changeQuantity(line, addDecimalStrings(line.quantity, `-${line.step}`))
+            onDecrease={(value) =>
+                changeQuantity(line, addDecimalStrings(value, `-${line.step}`))
             }
-            onIncrease={() => changeQuantity(line, addDecimalStrings(line.quantity, line.step))}
+            onIncrease={(value) => changeQuantity(line, addDecimalStrings(value, line.step))}
             decreaseDisabled={compareDecimalStrings(line.quantity, line.step) <= 0}
         />
     );

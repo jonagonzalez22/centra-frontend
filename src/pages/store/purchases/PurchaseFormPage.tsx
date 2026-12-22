@@ -20,7 +20,12 @@ import { debounce } from 'lodash';
 import { Button } from '@/components/Button';
 import { QuantityInput } from '@/components/QuantityInput';
 import { usePermissions } from '@/hooks/usePermissions';
-import { addDecimalStrings, compareDecimalStrings } from '@/utils/quantity';
+import {
+    addDecimalStrings,
+    compareDecimalStrings,
+    isPositiveDecimal,
+    normalizeDecimalString,
+} from '@/utils/quantity';
 import {
     formatMoneyInput,
     normalizeMoneyInput as toMoney,
@@ -91,11 +96,10 @@ const parseScaled = (value: string, scale: number): bigint | null => {
     return BigInt(`${integer}${fraction.padEnd(scale, '0')}`);
 };
 
-const toQuantity = (value: string) => {
-    const scaled = parseScaled(value, 4);
-    if (scaled === null || scaled <= 0n) return null;
-    return `${scaled / 10000n}.${(scaled % 10000n).toString().padStart(4, '0')}`;
-};
+// Purchase draft quantities are canonical DecimalString values. Localized
+// user text is classified by QuantityInput before it reaches this boundary.
+const toQuantity = (value: string) =>
+    isPositiveDecimal(value) ? normalizeDecimalString(value) : null;
 
 const subtotal = (quantity: string, unitPrice: string) => {
     const quantityScaled = parseScaled(quantity, 4);
@@ -631,10 +635,12 @@ export const PurchaseFormPage = () => {
                 value={item.quantity}
                 min="0.0001"
                 step="1.0000"
-                onChange={(value) => updateItem(item.productId, 'quantity', value)}
-                onCommit={() => commitPurchaseQuantity(item.productId, item.quantity)}
-                onDecrease={() => changePurchaseQuantity(item, -1)}
-                onIncrease={() => changePurchaseQuantity(item, 1)}
+                onChange={() => undefined}
+                onCommit={(state) => {
+                    if (state.kind === 'valid') commitPurchaseQuantity(item.productId, state.value);
+                }}
+                onDecrease={(value) => changePurchaseQuantity({ ...item, quantity: value }, -1)}
+                onIncrease={(value) => changePurchaseQuantity({ ...item, quantity: value }, 1)}
                 decreaseAriaLabel={`Reducir cantidad de ${item.productName}`}
                 increaseAriaLabel={`Aumentar cantidad de ${item.productName}`}
                 decreaseDisabled={!normalized || compareDecimalStrings(normalized, '1.0000') <= 0}

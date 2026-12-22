@@ -12,6 +12,8 @@ import { CashService } from '@/features/store/cash/services/cash.service';
 import { usePermissions } from '@/hooks/usePermissions';
 import { getCurrentSessionGeneration, isCurrentSession } from '@/security/sessionContext';
 import { canCreateOrderCheckout, canUsePosCheckout } from '@/utils/operationalAccess';
+import { calculatePOSPhysicalStockAvailability } from '@features/store/sales/utils/posPhysicalStockAvailability';
+import { commercialStockErrorPresentation } from '@features/store/sales/utils/stockErrorPresentation';
 
 interface POSPageProps {
     operationMode?: 'auto' | 'pos' | 'orders';
@@ -75,6 +77,14 @@ export const POSPage: React.FC<POSPageProps> = ({ operationMode = 'auto' }) => {
     }, [setCashSession]);
 
     const handleCheckout = useCallback(() => {
+        const state = usePOSStore.getState();
+        if (
+            Object.keys(state.invalid_quantity_drafts).length > 0 ||
+            calculatePOSPhysicalStockAvailability(state.items, state.stock_source_availability).is_sufficient !== true
+        ) {
+            antMessage.error('No hay stock disponible para los productos del carrito.');
+            return;
+        }
         if (!cashSession || cashSession.status !== 'open') {
             antMessage.warning('Debes abrir una caja antes de registrar cobros.');
             return;
@@ -85,6 +95,13 @@ export const POSPage: React.FC<POSPageProps> = ({ operationMode = 'auto' }) => {
     const handleDirectOrder = useCallback(async () => {
         const state = usePOSStore.getState();
         const { type, customer, customer_display_name, requested_delivery_date, items, resetPOS } = state;
+        if (
+            Object.keys(state.invalid_quantity_drafts).length > 0 ||
+            calculatePOSPhysicalStockAvailability(items, state.stock_source_availability).is_sufficient !== true
+        ) {
+            antMessage.error('No hay stock disponible para los productos del carrito.');
+            return;
+        }
         const sessionGeneration = getCurrentSessionGeneration();
 
         try {
@@ -112,7 +129,17 @@ export const POSPage: React.FC<POSPageProps> = ({ operationMode = 'auto' }) => {
         } catch (err) {
             if (!isCurrentSession(sessionGeneration)) return;
             const apiError = err as { message?: string };
-            antMessage.error(apiError.message || 'Error al registrar el pedido.');
+            const stockError = commercialStockErrorPresentation(err);
+            antMessage.error(
+                stockError ? (
+                    <div>
+                        <strong>{stockError.title}</strong>
+                        {stockError.description}
+                    </div>
+                ) : (
+                    apiError.message || 'Error al registrar el pedido.'
+                )
+            );
         }
     }, []);
 

@@ -1,5 +1,16 @@
 import type { DecimalString } from '@/types/decimal';
 
+export interface CommercialStockSourceMeasurementUnit {
+    code: string | null;
+    symbol: string | null;
+}
+
+export interface CommercialStockSource {
+    id: string;
+    available_stock: DecimalString;
+    measurement_unit: CommercialStockSourceMeasurementUnit | null;
+}
+
 export interface CommercialProductSearchItem {
     id: string;
     name: string;
@@ -12,6 +23,8 @@ export interface CommercialProductSearchItem {
         name: string;
         symbol: string;
     } | null;
+    stock_source: CommercialStockSource;
+    stock_consumption_quantity: DecimalString;
 }
 
 export interface CommercialProductDetail extends CommercialProductSearchItem {

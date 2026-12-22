@@ -419,7 +419,9 @@ test('keeps the stock error brief when one physical source is insufficient', () 
 
     if (typeof content === 'string') throw new Error('Se esperaba una presentación de stock.');
 
-    expect(content.title).toBe('Stock insuficiente para los productos que consumen Lavandina Ala.');
+    expect(content.title).toBe(
+        'Stock insuficiente de Lavandina Ala. Revisá las cantidades ingresadas.'
+    );
     expect(content.description).toBeUndefined();
 });
 
@@ -437,7 +439,7 @@ test('presents two insufficient physical sources as an accessible vertical list'
 
     expect(content.title).toBe('Stock insuficiente');
     expect(
-        screen.getByText('No hay stock suficiente en las siguientes fuentes:')
+        screen.getByText('No hay stock suficiente para completar la operación. Revisá la disponibilidad de:')
     ).toBeInTheDocument();
     const sources = screen.getByLabelText('Fuentes de stock insuficiente');
     expect(within(sources).getAllByRole('listitem')).toHaveLength(2);

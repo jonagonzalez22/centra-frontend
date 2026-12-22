@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { useEffect } from 'react';
 import { Form } from 'antd';
@@ -108,7 +109,7 @@ describe('ProductForm initial suppliers', () => {
     ];
 
     it('renders an optional supplier section without implying it is required', () => {
-        renderForm({ suppliers });
+        renderForm({ suppliers, canManageSupplierAssociations: true });
 
         expect(screen.getByText('Proveedores')).toBeInTheDocument();
         expect(screen.getByText('Opcional')).toBeInTheDocument();
@@ -117,7 +118,7 @@ describe('ProductForm initial suppliers', () => {
     });
 
     it('adds and removes an initial supplier relation', () => {
-        renderForm({ suppliers });
+        renderForm({ suppliers, canManageSupplierAssociations: true });
 
         fireEvent.click(screen.getByRole('button', { name: 'Agregar proveedor' }));
         expect(screen.getByText('Proveedor')).toBeInTheDocument();
@@ -131,7 +132,7 @@ describe('ProductForm initial suppliers', () => {
     }, 10000);
 
     it('hides and clears suppliers when changing to shared stock, then restores an empty section for own stock', async () => {
-        const { form } = renderControlledForm({ suppliers });
+        const { form } = renderControlledForm({ suppliers, canManageSupplierAssociations: true });
 
         await waitFor(() => expect(form()).toBeDefined());
         act(() => {
@@ -155,7 +156,7 @@ describe('ProductForm initial suppliers', () => {
 
     it('omits supplier associations from a shared-stock create payload', async () => {
         const onSubmit = vi.fn().mockResolvedValue(undefined);
-        const { form } = renderControlledForm({ suppliers, onSubmit });
+        const { form } = renderControlledForm({ suppliers, onSubmit, canManageSupplierAssociations: true });
 
         await waitFor(() => expect(form()).toBeDefined());
         act(() => {
@@ -183,4 +184,168 @@ describe('ProductForm initial suppliers', () => {
         await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
         expect(onSubmit.mock.calls[0][0].suppliers).toBeUndefined();
     }, 10000);
+});
+
+describe('ProductForm physical quantities', () => {
+    const completeRequiredFields = (form: FormInstance) => {
+        act(() => {
+            form.setFieldsValue({
+                name: 'Producto de prueba',
+                sku: 'TEST-001',
+                category_id: 'category-1',
+                price: 100,
+                cost: 50,
+                stock_measurement_unit_id: 'unit-1',
+                stock_min: '100.0000',
+                sale_quantity_step: '0.5000',
+            });
+        });
+    };
+
+    it('keeps the full magnitude while entering 10000 one digit at a time and formats only on blur', async () => {
+        const user = userEvent.setup();
+        const { form } = renderControlledForm();
+        await waitFor(() => expect(form()).toBeDefined());
+        const stock = screen.getByRole('textbox', { name: 'Stock inicial' });
+
+        for (const [typed, expected] of [
+            ['1', '1'],
+            ['0', '10'],
+            ['0', '100'],
+            ['0', '1000'],
+            ['0', '10000'],
+        ]) {
+            await user.type(stock, typed);
+            expect(stock).toHaveValue(expected);
+        }
+
+        expect(form().getFieldValue('stock')).toBe('10000.0000');
+        await user.tab();
+        expect(stock).toHaveValue('10.000');
+        expect(form().getFieldValue('stock')).toBe('10000.0000');
+    });
+
+    it.each([
+        ['1000000', '1.000.000', '1000000.0000'],
+        ['10000,125', '10.000,125', '10000.1250'],
+        ['0.125', '0,125', '0.1250'],
+    ])('accepts %s through real typing and preserves its canonical value', async (typed, display, canonical) => {
+        const user = userEvent.setup();
+        const { form } = renderControlledForm();
+        await waitFor(() => expect(form()).toBeDefined());
+        const stock = screen.getByRole('textbox', { name: 'Stock inicial' });
+
+        await user.type(stock, typed);
+        expect(form().getFieldValue('stock')).toBe(canonical);
+        await user.tab();
+        expect(stock).toHaveValue(display);
+    });
+
+    it('accepts a pasted quantity without losing its magnitude', async () => {
+        const user = userEvent.setup();
+        const { form } = renderControlledForm();
+        await waitFor(() => expect(form()).toBeDefined());
+        const stock = screen.getByRole('textbox', { name: 'Stock inicial' });
+
+        await user.click(stock);
+        await user.paste('10000');
+
+        expect(stock).toHaveValue('10000');
+        expect(form().getFieldValue('stock')).toBe('10000.0000');
+        await user.tab();
+        expect(stock).toHaveValue('10.000');
+    });
+
+    it('sends canonical quantities on immediate create without requiring a prior blur', async () => {
+        const user = userEvent.setup();
+        const onSubmit = vi.fn().mockResolvedValue(undefined);
+        const { form } = renderControlledForm({ onSubmit });
+        await waitFor(() => expect(form()).toBeDefined());
+        completeRequiredFields(form());
+
+        const stock = screen.getByRole('textbox', { name: 'Stock inicial' });
+        await user.type(stock, '10000,125');
+        expect(stock).toHaveValue('10000,125');
+
+        await act(async () => {
+            form().submit();
+        });
+
+        await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+        expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+            stock: '10000.1250',
+            stock_min: '100.0000',
+            sale_quantity_step: '0.5000',
+        }));
+    });
+
+    it('formats canonical edit values without parsing them as localized text', async () => {
+        const user = userEvent.setup();
+        const product = {
+            id: 'product-1', name: 'Producto existente', sku: 'EXIST-001', barcode: null,
+            description: null, price: 100, cost: 50, stock: '10000.0000', stock_reserved: '0.0000',
+            available_stock: '10000.0000', stock_min: '1.5000', stock_measurement_unit_id: 'unit-1',
+            stock_measurement_unit: measurementUnits[0], stock_source_product: null,
+            stock_consumption_quantity: null, sale_quantity_step: '0.5000', commercial_available_quantity: '10000.0000',
+            is_active: true, is_sellable: true, category: { id: 'category-1', name: 'Herramientas' },
+            parent_product_id: null, created_at: '', updated_at: '',
+        };
+        const { form } = renderControlledForm({ product });
+        await waitFor(() => expect(form()).toBeDefined());
+        act(() => form().setFieldsValue({ stock_min: product.stock_min, sale_quantity_step: product.sale_quantity_step }));
+
+        const minimum = screen.getByRole('textbox', { name: 'Stock mínimo' });
+        await waitFor(() => expect(minimum).toHaveValue('1,5'));
+        await user.click(minimum);
+        expect(minimum).toHaveValue('1,5');
+        await user.tab();
+        expect(minimum).toHaveValue('1,5');
+        expect(form().getFieldValue('stock_min')).toBe('1.5000');
+    });
+
+    it('sends the edited physical quantity canonically and never enables direct stock editing', async () => {
+        const user = userEvent.setup();
+        const onSubmit = vi.fn().mockResolvedValue(undefined);
+        const product = {
+            id: 'product-1', name: 'Producto existente', sku: 'EXIST-001', barcode: null,
+            description: null, price: 100, cost: 50, stock: '10000.0000', stock_reserved: '0.0000',
+            available_stock: '10000.0000', stock_min: '100.0000', stock_measurement_unit_id: 'unit-1',
+            stock_measurement_unit: measurementUnits[0], stock_source_product: null,
+            stock_consumption_quantity: null, sale_quantity_step: '0.5000', commercial_available_quantity: '10000.0000',
+            is_active: true, is_sellable: true, category: { id: 'category-1', name: 'Herramientas' },
+            parent_product_id: null, created_at: '', updated_at: '',
+        };
+        const { form } = renderControlledForm({ product, onSubmit });
+        await waitFor(() => expect(form()).toBeDefined());
+        act(() => {
+            form().setFieldsValue({
+                name: product.name,
+                sku: product.sku,
+                category_id: 'category-1',
+                price: product.price,
+                cost: product.cost,
+                stock_measurement_unit_id: 'unit-1',
+                stock_min: product.stock_min,
+                sale_quantity_step: product.sale_quantity_step,
+            });
+        });
+
+        expect(screen.queryByRole('textbox', { name: 'Stock inicial' })).not.toBeInTheDocument();
+        const minimum = screen.getByRole('textbox', { name: 'Stock mínimo' });
+        await waitFor(() => expect(minimum).toHaveValue('100'));
+        await user.click(minimum);
+        await user.clear(minimum);
+        await user.type(minimum, '10000,125');
+
+        await act(async () => {
+            form().submit();
+        });
+
+        await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+        expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+            stock: undefined,
+            stock_min: '10000.1250',
+            sale_quantity_step: '0.5000',
+        }));
+    });
 });

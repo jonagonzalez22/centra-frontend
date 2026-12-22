@@ -26,6 +26,8 @@ const product = (overrides: Record<string, unknown> = {}) => ({
   commercial_available_quantity: '1.0000',
   sale_quantity_step: '1.0000',
   stock_measurement_unit: { symbol: 'u' },
+  stock_source: { id: 'source-1', available_stock: '10.0000', measurement_unit: { code: 'u', symbol: 'u' } },
+  stock_consumption_quantity: '1.0000',
   ...overrides,
 });
 

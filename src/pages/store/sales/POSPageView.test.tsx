@@ -48,6 +48,7 @@ vi.mock('@features/store/sales/components/POSTotals', () => ({
 const product = {
   id: 'paper-1', name: 'Papel higiénico', sku: 'PAP-1', barcode: null, price: 25000,
   commercial_available_quantity: '10.0000', sale_quantity_step: '1.0000', stock_measurement_unit_symbol: 'u',
+  stock_source_id: 'paper-source', stock_source_available_stock: '100.0000', stock_consumption_quantity: '1.0000',
 };
 
 beforeEach(() => {

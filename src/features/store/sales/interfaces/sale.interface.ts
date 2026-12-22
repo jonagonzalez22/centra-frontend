@@ -19,6 +19,14 @@ export interface POSItem {
   sale_quantity_step: DecimalString;
   commercial_available_quantity: DecimalString;
   stock_measurement_unit_symbol: string | null;
+  stock_source_id: string | null;
+  stock_source_measurement_unit_symbol: string | null;
+  stock_consumption_quantity: DecimalString;
+}
+
+export interface POSStockSourceAvailability {
+  available_stock: DecimalString;
+  response_sequence: number;
 }
 
 export interface POSPayment {
@@ -50,6 +58,12 @@ export interface AddItemPayload {
   commercial_available_quantity?: DecimalString;
   sale_quantity_step?: DecimalString;
   stock_measurement_unit_symbol?: string | null;
+  stock_source_id?: string | null;
+  stock_source_available_stock?: DecimalString;
+  stock_source_measurement_unit_symbol?: string | null;
+  stock_consumption_quantity?: DecimalString;
+  /** Monotonic sequence assigned when the catalogue request starts. */
+  stock_source_response_sequence?: number;
   /** Compatibility with existing callers; commercial availability takes precedence. */
   available_stock?: DecimalString;
 }
@@ -205,14 +219,17 @@ export interface POSState {
   selected_price_list_name: string | null;
   selected_discount_percentage: number;
   available_price_lists: PriceList[];
+  invalid_quantity_drafts: Record<string, string>;
+  stock_source_availability: Record<string, POSStockSourceAvailability>;
 }
 
 export interface POSActions {
-  addItem: (payload: AddItemPayload) => void;
-  updateQuantity: (line_key: string, quantity: DecimalString) => void;
+  addItem: (payload: AddItemPayload) => boolean;
+  updateQuantity: (line_key: string, quantity: DecimalString) => boolean;
   removeItem: (line_key: string) => void;
   setSelectedPriceListId: (id: string | null, name?: string | null, percentage?: number) => void;
   setAvailablePriceLists: (price_lists: PriceList[]) => void;
+  setQuantityDraftError: (line_key: string, error: string | null) => void;
   changeItemPriceList: (line_key: string, id: string | null, name: string | null, percentage: number) => void;
   setType: (type: 'sale' | 'order') => void;
   setCustomer: (customer: Customer | null) => void;

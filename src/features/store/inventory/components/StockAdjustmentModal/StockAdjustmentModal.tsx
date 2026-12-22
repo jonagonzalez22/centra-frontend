@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Form, InputNumber, message, notification } from 'antd';
 import type { FormInstance } from 'antd';
 import { Button } from '@/components/Button';
@@ -14,15 +14,16 @@ import type { ApiError } from '@/interfaces/ApiErrors.interface';
 import './StockAdjustmentModal.css';
 import type { DecimalString } from '@/types/decimal';
 import { formatMoneyInput, normalizeMoneyInput, parseMoneyInput } from '@/utils/moneyInput';
+import type { LocalizedQuantityState } from '@/utils/localizedQuantity';
 import {
     addDecimalStrings,
     compareDecimalStrings,
-    formatQuantityForDisplay,
     formatQuantityWithUnit,
     isZeroDecimal,
     normalizeDecimalString,
     subtractDecimalStrings,
 } from '@/utils/quantity';
+import { LocalizedQuantityField } from './LocalizedQuantityField';
 
 interface StockAdjustmentModalProps {
     open: boolean;
@@ -33,7 +34,7 @@ interface StockAdjustmentModalProps {
 
 interface AdjustmentFormValues {
     type: 'input' | 'output' | 'adjustment';
-    quantity: DecimalString;
+    quantity?: DecimalString;
     concept: string;
     unit_cost?: string;
     update_product_cost?: boolean;
@@ -45,10 +46,17 @@ const TYPE_OPTIONS = [
     { label: 'Ajuste', value: 'adjustment' },
 ];
 
-const parseFormattedQuantity = (value: string | undefined): string => {
-    const raw = value ?? '';
+const getQuantityValidationMessage = (state: LocalizedQuantityState): string | null => {
+    if (state.kind === 'empty') return 'La cantidad es obligatoria.';
+    if (state.kind === 'incomplete') return 'Ingresá una cantidad válida.';
+    if (state.kind === 'invalid') {
+        if (state.reason === 'precision') return 'La cantidad admite hasta 4 decimales.';
+        if (state.reason === 'nonPositive') return 'La cantidad debe ser mayor a cero.';
+        return 'Ingresá una cantidad válida.';
+    }
+    if (isZeroDecimal(state.value)) return 'La cantidad debe ser mayor a cero.';
 
-    return raw.includes(',') ? raw.replace(/\./g, '').replace(',', '.') : raw;
+    return null;
 };
 
 export const StockAdjustmentModal = ({
@@ -60,10 +68,15 @@ export const StockAdjustmentModal = ({
     const onSuccessCb = onSuccess ?? (() => {});
     const [form] = Form.useForm<AdjustmentFormValues>();
     const [loading, setLoading] = useState(false);
+    const [quantityState, setQuantityState] = useState<LocalizedQuantityState>({ kind: 'empty' });
+    const wasOpen = useRef(false);
 
     const typeValue = Form.useWatch('type', form);
-    const quantityValue = Form.useWatch('quantity', form);
     const unitCostValue = Form.useWatch('unit_cost', form);
+    const conceptValue = Form.useWatch('concept', form);
+    // The field emits only canonical values into Form. This is the single
+    // source used for preview, validation and submission.
+    const quantityValue = form.getFieldValue('quantity') as DecimalString | undefined;
 
     const stockResultante = useMemo(() => {
         if (!typeValue || !quantityValue || isZeroDecimal(quantityValue)) {
@@ -86,11 +99,16 @@ export const StockAdjustmentModal = ({
     const stockIncreased = compareDecimalStrings(stockResultante, product.available_stock) > 0;
     const stockDecreased = compareDecimalStrings(stockResultante, product.available_stock) < 0;
 
+    const quantityValidationMessage = getQuantityValidationMessage(quantityState);
+    const hasConcept = typeof conceptValue === 'string' && conceptValue.trim().length > 0;
     const isSaveDisabled =
-        loading || !isStockResultanteValid || !quantityValue || isZeroDecimal(quantityValue);
+        loading ||
+        !typeValue ||
+        !hasConcept ||
+        !!quantityValidationMessage ||
+        !isStockResultanteValid ||
+        !quantityValue;
 
-    const quantityMin = typeValue === 'adjustment' ? undefined : '1';
-    const quantityMax = undefined;
     const measurementUnitSymbol = product.stock_measurement_unit?.symbol;
     const isPositiveManualInput =
         (typeValue === 'input' || typeValue === 'adjustment') &&
@@ -99,10 +117,24 @@ export const StockAdjustmentModal = ({
     const hasUnitCost =
         unitCostValue !== undefined && unitCostValue !== null && unitCostValue !== '';
 
+    const handleQuantityStateChange = (state: LocalizedQuantityState) => {
+        form.setFieldValue('quantity', state.kind === 'valid' ? state.value : undefined);
+        // This classification is intentionally not a second numeric value; it
+        // lets the UI rerender safely while the form remains the value source.
+        setQuantityState(state);
+    };
+
+    const handleQuantityCommit = (state: LocalizedQuantityState) => {
+        const error = getQuantityValidationMessage(state);
+        form.setFields([{ name: 'quantity', errors: error ? [error] : [] }]);
+    };
+
     useEffect(() => {
-        if (open) {
+        if (open && !wasOpen.current) {
             form.resetFields();
+            setQuantityState({ kind: 'empty' });
         }
+        wasOpen.current = open;
     }, [open, form]);
 
     useEffect(() => {
@@ -120,7 +152,7 @@ export const StockAdjustmentModal = ({
             const dto: CreateStockMovementDto = {
                 product_id: product.id,
                 type: values.type,
-                quantity: normalizeDecimalString(values.quantity),
+                quantity: normalizeDecimalString(values.quantity as DecimalString),
                 concept: values.concept,
                 ...(normalizedUnitCost !== null
                     ? {
@@ -238,28 +270,32 @@ export const StockAdjustmentModal = ({
                 <Form.Item
                     name="quantity"
                     label="Cantidad"
-                    rules={[{ required: true, message: 'La cantidad es obligatoria.' }]}
+                    required
+                    getValueFromEvent={(value: DecimalString | undefined) => value}
+                    rules={[
+                        {
+                            validator: () => {
+                                return quantityValidationMessage
+                                    ? Promise.reject(new Error(quantityValidationMessage))
+                                    : Promise.resolve();
+                            },
+                        },
+                    ]}
                 >
-                    <div className="stockAdjustmentQuantityInput">
-                        <InputNumber<string>
-                            stringMode
-                            aria-label="Cantidad del ajuste"
-                            placeholder="0"
-                            style={{ width: '100%' }}
-                            min={quantityMin}
-                            max={quantityMax}
-                            precision={4}
-                            step="1"
-                            formatter={(value) => (value ? formatQuantityForDisplay(value) : '')}
-                            parser={parseFormattedQuantity}
-                        />
-                        {measurementUnitSymbol && (
-                            <span className="stockAdjustmentQuantityUnit">
-                                {measurementUnitSymbol}
-                            </span>
-                        )}
-                    </div>
+                    <LocalizedQuantityField
+                        key={`${product.id}-${open ? 'open' : 'closed'}`}
+                        onStateChange={handleQuantityStateChange}
+                        onCommit={handleQuantityCommit}
+                        ariaInvalid={!!quantityValidationMessage}
+                        ariaDescribedBy={quantityValidationMessage ? 'stock-adjustment-quantity-error' : undefined}
+                        unitSymbol={measurementUnitSymbol}
+                    />
                 </Form.Item>
+                {quantityValidationMessage && (
+                    <div id="stock-adjustment-quantity-error" className="sr-only" aria-live="polite">
+                        {quantityValidationMessage}
+                    </div>
+                )}
 
                 <Form.Item
                     name="concept"

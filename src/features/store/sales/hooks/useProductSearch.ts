@@ -15,6 +15,7 @@ export function useProductSearch() {
   const [showDropdown, setShowDropdown] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const catalogueRequestSequence = useRef(0);
   const addItem = usePOSStore((s) => s.addItem);
 
   useEffect(() => {
@@ -52,6 +53,7 @@ export function useProductSearch() {
   const addProductToCart = useCallback(
     async (productId: string) => {
       const sessionGeneration = getCurrentSessionGeneration();
+      const responseSequence = ++catalogueRequestSequence.current;
       setSearchingFull(true);
       try {
         const product = await SalesService.getProductById(productId);
@@ -60,7 +62,7 @@ export function useProductSearch() {
           message.error('Producto sin stock disponible.');
           return;
         }
-        addItem({
+        const accepted = addItem({
           id: product.id,
           name: product.name,
           sku: product.sku ?? '',
@@ -69,7 +71,13 @@ export function useProductSearch() {
           commercial_available_quantity: product.commercial_available_quantity,
           sale_quantity_step: product.sale_quantity_step,
           stock_measurement_unit_symbol: product.stock_measurement_unit?.symbol ?? null,
+          stock_source_id: product.stock_source.id,
+          stock_source_available_stock: product.stock_source.available_stock,
+          stock_source_measurement_unit_symbol: product.stock_source.measurement_unit?.symbol ?? null,
+          stock_consumption_quantity: product.stock_consumption_quantity,
+          stock_source_response_sequence: responseSequence,
         });
+        if (!accepted) message.error('No hay stock disponible para este producto.');
       } catch {
         if (!isCurrentSession(sessionGeneration)) return;
         message.error('Error al obtener el producto.');
@@ -83,6 +91,7 @@ export function useProductSearch() {
   const tryBarcodeLookup = useCallback(
     async (code: string) => {
       const sessionGeneration = getCurrentSessionGeneration();
+      const responseSequence = ++catalogueRequestSequence.current;
       setSearchingFull(true);
       try {
         const product = await SalesService.searchByBarcode(code);
@@ -95,7 +104,7 @@ export function useProductSearch() {
           message.error('Producto sin stock disponible.');
           return false;
         }
-        addItem({
+        const accepted = addItem({
           id: product.id,
           name: product.name,
           sku: product.sku ?? '',
@@ -104,7 +113,16 @@ export function useProductSearch() {
           commercial_available_quantity: product.commercial_available_quantity,
           sale_quantity_step: product.sale_quantity_step,
           stock_measurement_unit_symbol: product.stock_measurement_unit?.symbol ?? null,
+          stock_source_id: product.stock_source.id,
+          stock_source_available_stock: product.stock_source.available_stock,
+          stock_source_measurement_unit_symbol: product.stock_source.measurement_unit?.symbol ?? null,
+          stock_consumption_quantity: product.stock_consumption_quantity,
+          stock_source_response_sequence: responseSequence,
         });
+        if (!accepted) {
+          message.error('No hay stock disponible para este producto.');
+          return false;
+        }
         setQuery('');
         setResults([]);
         setShowDropdown(false);

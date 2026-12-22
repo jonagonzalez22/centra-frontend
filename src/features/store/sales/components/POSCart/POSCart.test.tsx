@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { usePOSStore } from '../../stores/usePOSStore';
 import { POSCart } from './POSCart';
@@ -27,6 +28,7 @@ const product = {
     id: 'paper-1', name: 'Papel higiénico', sku: 'PAP-1', barcode: null, price: 25000,
     commercial_available_quantity: '10.0000', sale_quantity_step: '1.0000',
     stock_measurement_unit_symbol: 'u',
+    stock_source_id: 'paper-source', stock_source_available_stock: '10000.0000', stock_consumption_quantity: '1.0000',
 };
 
 const liquidProduct = {
@@ -189,4 +191,171 @@ test('keeps all POS actions and commercial information available in the mobile p
 
     fireEvent.click(within(screen.getByTestId('pos-cart-mobile')).getByRole('button', { name: 'Eliminar Papel higiénico' }));
     expect(screen.getByText('No hay productos en el carrito')).toBeInTheDocument();
+});
+
+test.each([
+    ['1500', 'Aumentar cantidad de Cloro suelto', '1500.5000'],
+    ['1500', 'Reducir cantidad de Cloro suelto', '1499.5000'],
+    ['999,5', 'Aumentar cantidad de Cloro suelto', '1000.0000'],
+    ['1000', 'Aumentar cantidad de Cloro suelto', '1000.5000'],
+])('uses the valid text draft as the base for the %s stepper interaction', (draft, action, expected) => {
+    const store = usePOSStore.getState();
+    store.resetPOS();
+    store.addItem({ ...liquidProduct, sale_quantity_step: '0.5000', commercial_available_quantity: '2000.0000' });
+    render(<POSCart />);
+
+    const mobileCart = screen.getByTestId('pos-cart-mobile');
+    fireEvent.change(within(mobileCart).getByRole('spinbutton', { name: 'Cantidad de Cloro suelto' }), {
+        target: { value: draft },
+    });
+    fireEvent.click(within(mobileCart).getByRole('button', { name: action }));
+
+    expect(usePOSStore.getState().items[0].quantity).toBe(expected);
+});
+
+test('rejects incomplete POS text instead of applying a step to the previous quantity', () => {
+    const store = usePOSStore.getState();
+    store.resetPOS();
+    store.addItem({ ...liquidProduct, sale_quantity_step: '0.5000' });
+    render(<POSCart />);
+
+    const mobileCart = screen.getByTestId('pos-cart-mobile');
+    const input = within(mobileCart).getByRole('spinbutton', { name: 'Cantidad de Cloro suelto' });
+    fireEvent.change(input, { target: { value: '1,' } });
+
+    expect(within(mobileCart).getByRole('button', { name: 'Aumentar cantidad de Cloro suelto' })).toBeDisabled();
+    expect(usePOSStore.getState().items[0].quantity).toBe('0.5000');
+    expect(within(mobileCart).getByRole('alert')).toHaveTextContent('Ingresá una cantidad válida.');
+});
+
+test('keeps four-decimal commercial steps exact when incrementing a valid draft', () => {
+    const store = usePOSStore.getState();
+    store.resetPOS();
+    store.addItem({ ...liquidProduct, sale_quantity_step: '0.1250', commercial_available_quantity: '10.0000' });
+    render(<POSCart />);
+
+    const mobileCart = screen.getByTestId('pos-cart-mobile');
+    fireEvent.change(within(mobileCart).getByRole('spinbutton', { name: 'Cantidad de Cloro suelto' }), {
+        target: { value: '1,875' },
+    });
+    fireEvent.click(within(mobileCart).getByRole('button', { name: 'Aumentar cantidad de Cloro suelto' }));
+
+    expect(usePOSStore.getState().items[0].quantity).toBe('2.0000');
+});
+
+test('does not transfer an invalid draft to a removed and re-added product line', () => {
+    const store = usePOSStore.getState();
+    store.resetPOS();
+    store.addItem(liquidProduct);
+    render(<POSCart />);
+
+    const mobileCart = screen.getByTestId('pos-cart-mobile');
+    fireEvent.change(within(mobileCart).getByRole('spinbutton', { name: 'Cantidad de Cloro suelto' }), {
+        target: { value: '1,' },
+    });
+    expect(usePOSStore.getState().invalid_quantity_drafts).toHaveProperty('bleach-1:common');
+
+    fireEvent.click(within(mobileCart).getByRole('button', { name: 'Eliminar Cloro suelto' }));
+    expect(usePOSStore.getState().invalid_quantity_drafts).toEqual({});
+    store.addItem(liquidProduct);
+    expect(usePOSStore.getState().items[0].quantity).toBe('0.2500');
+});
+
+test('steps an integer commercial line consecutively without retaining an obsolete value', () => {
+    render(<POSCart />);
+    const mobileCart = screen.getByTestId('pos-cart-mobile');
+    const increase = within(mobileCart).getByRole('button', { name: 'Aumentar cantidad de Papel higiénico' });
+    const decrease = within(mobileCart).getByRole('button', { name: 'Reducir cantidad de Papel higiénico' });
+
+    ['2.0000', '3.0000', '4.0000', '5.0000'].forEach((quantity) => {
+        fireEvent.click(increase);
+        expect(usePOSStore.getState().items[0].quantity).toBe(quantity);
+    });
+    ['4.0000', '3.0000', '2.0000', '1.0000'].forEach((quantity) => {
+        fireEvent.click(decrease);
+        expect(usePOSStore.getState().items[0].quantity).toBe(quantity);
+    });
+});
+
+test('keeps the POS input and totals synchronized when stepping from 2 to 1 and back to 2', async () => {
+    const store = usePOSStore.getState();
+    store.resetPOS();
+    store.addItem({
+        ...product,
+        id: 'dove-1',
+        name: 'Jabón Dove Botella 125 ml',
+        sku: 'JABO-000001',
+        price: 50,
+        commercial_available_quantity: '80.0010',
+    });
+    const user = userEvent.setup();
+
+    render(<><POSCart /><POSTotals /></>);
+
+    const mobileCart = screen.getByTestId('pos-cart-mobile');
+    const input = within(mobileCart).getByRole('spinbutton', { name: 'Cantidad de Jabón Dove Botella 125 ml' });
+    const increase = within(mobileCart).getByRole('button', { name: 'Aumentar cantidad de Jabón Dove Botella 125 ml' });
+    const decrease = within(mobileCart).getByRole('button', { name: 'Reducir cantidad de Jabón Dove Botella 125 ml' });
+
+    for (const expected of ['2', '3', '4', '5']) {
+        await user.click(increase);
+        expect(input).toHaveValue(expected);
+    }
+    for (const expected of ['4', '3', '2']) {
+        await user.click(decrease);
+        expect(input).toHaveValue(expected);
+    }
+
+    await user.click(decrease);
+    expect(input).toHaveValue('1');
+    expect(usePOSStore.getState().items[0]).toMatchObject({ quantity: '1.0000', subtotal: 50 });
+    expect(decrease).toBeDisabled();
+    expect(screen.getAllByText(/50,00/).length).toBeGreaterThanOrEqual(2);
+
+    await user.click(increase);
+    expect(input).toHaveValue('2');
+    expect(usePOSStore.getState().items[0]).toMatchObject({ quantity: '2.0000', subtotal: 100 });
+    expect(decrease).toBeEnabled();
+    expect(screen.getAllByText(/100,00/).length).toBeGreaterThanOrEqual(2);
+});
+
+test('commits a valid manual POS quantity once before applying its step', () => {
+    usePOSStore.getState().resetPOS();
+    usePOSStore.getState().addItem({ ...product, commercial_available_quantity: '20.0000' });
+    render(<POSCart />);
+    const mobileCart = screen.getByTestId('pos-cart-mobile');
+    const input = within(mobileCart).getByRole('spinbutton', { name: 'Cantidad de Papel higiénico' });
+    const increase = within(mobileCart).getByRole('button', { name: 'Aumentar cantidad de Papel higiénico' });
+    const decrease = within(mobileCart).getByRole('button', { name: 'Reducir cantidad de Papel higiénico' });
+
+    fireEvent.change(input, { target: { value: '10' } });
+    fireEvent.click(increase);
+    expect(usePOSStore.getState().items[0].quantity).toBe('11.0000');
+    fireEvent.click(increase);
+    expect(usePOSStore.getState().items[0].quantity).toBe('12.0000');
+    fireEvent.click(increase);
+    expect(usePOSStore.getState().items[0].quantity).toBe('13.0000');
+    fireEvent.click(decrease);
+    expect(usePOSStore.getState().items[0].quantity).toBe('12.0000');
+    fireEvent.click(decrease);
+    expect(usePOSStore.getState().items[0].quantity).toBe('11.0000');
+});
+
+test('keeps local quantity validation inline with distinct positive and unit-step messages', () => {
+    render(<POSCart />);
+    const mobileCart = screen.getByTestId('pos-cart-mobile');
+    const input = within(mobileCart).getByRole('spinbutton', { name: 'Cantidad de Papel higiénico' });
+
+    fireEvent.change(input, { target: { value: '0' } });
+    fireEvent.blur(input);
+    expect(within(mobileCart).getByRole('alert')).toHaveTextContent('La cantidad debe ser mayor a cero.');
+
+    fireEvent.change(input, { target: { value: '1,5' } });
+    fireEvent.blur(input);
+    expect(within(mobileCart).getByRole('alert')).toHaveTextContent('Este producto se vende por unidad.');
+
+    fireEvent.change(input, { target: { value: '2' } });
+    fireEvent.blur(input);
+    expect(within(mobileCart).queryByRole('alert')).not.toBeInTheDocument();
+    expect(usePOSStore.getState().items[0].quantity).toBe('2.0000');
 });

@@ -149,8 +149,14 @@ test.each([
           sale_quantity_step: '1.0000',
           commercial_available_quantity: '10.0000',
           stock_measurement_unit_symbol: null,
+          stock_source_id: 'product-1',
+          stock_source_measurement_unit_symbol: null,
+          stock_consumption_quantity: '1.0000',
         },
       ],
+      stock_source_availability: {
+        'product-1': { available_stock: '10.0000', response_sequence: 1 },
+      },
     });
     vi.mocked(SalesService.createOperation).mockResolvedValue({
       id: 'order-1',

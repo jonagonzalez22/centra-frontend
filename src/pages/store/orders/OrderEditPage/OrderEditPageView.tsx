@@ -514,12 +514,12 @@ export const OrderEditPageView = ({
                                                         min={minimumEditableQuantity}
                                                         max={item.maximum_editable_quantity}
                                                         step={item.sale_quantity_step}
-                                                        className="w-24 [&_.ant-input-number-input]:text-center xl:w-16"
+                                                        className="w-24 [&_.ant-input]:text-center max-xl:[&_.ant-input]:h-11 max-xl:[&_.ant-input]:min-h-11 xl:w-16"
                                                         unitClassName="shrink-0 text-sm font-medium text-gray-600"
                                                         onChange={(value) => setQuantityInputs((current) => ({ ...current, [item.operation_item_id]: value ?? '' }))}
                                                         onCommit={() => void commitQuantityInput(item)}
-                                                        onDecrease={() => void onQuantityChange(item.operation_item_id, addDecimalStrings(item.quantity, `-${item.sale_quantity_step}`))}
-                                                        onIncrease={() => void changeQuantity(item, addDecimalStrings(item.quantity, item.sale_quantity_step))}
+                                                        onDecrease={(value) => void onQuantityChange(item.operation_item_id, addDecimalStrings(value, `-${item.sale_quantity_step}`))}
+                                                        onIncrease={(value) => void changeQuantity(item, addDecimalStrings(value, item.sale_quantity_step))}
                                                         decreaseAriaLabel={`Reducir cantidad de ${item.name} · ${listLabel}`}
                                                         increaseAriaLabel={`Aumentar cantidad de ${item.name} · ${listLabel}`}
                                                         decreaseDisabled={isBusy || compareDecimalStrings(addDecimalStrings(item.quantity, `-${item.sale_quantity_step}`), minimumEditableQuantity) < 0}

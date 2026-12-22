@@ -10,6 +10,7 @@ import Button from '@/components/Button/Button';
 import { usePOSStore } from '@features/store/sales/stores/usePOSStore';
 import { calculatePOSTotals } from '@features/store/sales/utils/posTotals';
 import { formatCurrencyWithCents } from '@/utils/formatters';
+import { calculatePOSPhysicalStockAvailability } from '@features/store/sales/utils/posPhysicalStockAvailability';
 
 interface POSPageViewProps {
   onCheckout: () => void;
@@ -37,6 +38,9 @@ export const POSPageView: React.FC<POSPageViewProps> = ({
   const type = usePOSStore((s) => s.type);
   const customer = usePOSStore((s) => s.customer);
   const requested_delivery_date = usePOSStore((s) => s.requested_delivery_date);
+  const invalidQuantityDrafts = usePOSStore((s) => s.invalid_quantity_drafts);
+  const stockSourceAvailability = usePOSStore((s) => s.stock_source_availability);
+  const physicalAvailability = calculatePOSPhysicalStockAvailability(items, stockSourceAvailability);
 
   const { total } = calculatePOSTotals(items);
   const canRegisterDeposit = total > 0;
@@ -47,6 +51,8 @@ export const POSPageView: React.FC<POSPageViewProps> = ({
 
   const canCheckout = () => {
     if (items.length === 0) return false;
+    if (Object.keys(invalidQuantityDrafts).length > 0) return false;
+    if (physicalAvailability.is_sufficient !== true) return false;
     if (type === 'order') {
       if (!customer) return false;
       if (!requested_delivery_date) return false;
@@ -55,6 +61,7 @@ export const POSPageView: React.FC<POSPageViewProps> = ({
   };
 
   const handleAction = () => {
+    if (!canCheckout()) return;
     if (type === 'order' && (!canRegisterDeposit || !registerDepositNow)) {
       onRegisterOrder();
     } else {

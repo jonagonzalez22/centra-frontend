@@ -81,7 +81,7 @@ export const CommercialProductTable = <T extends CommercialProductTableItem>({
             key: 'quantity',
             width: 170,
             render: (_, record) =>
-                renderQuantity(record, 'w-20 [&_.ant-input-number-input]:text-center', 'text-xs text-gray-500'),
+                renderQuantity(record, 'w-20 [&_.ant-input]:text-center', 'text-xs text-gray-500'),
         },
         {
             title: 'Precio',
@@ -150,7 +150,7 @@ export const CommercialProductTable = <T extends CommercialProductTableItem>({
                             {renderPriceList(item, 'w-full', 'middle')}
                         </div>
                         <div className="mt-4 flex min-w-0 items-center justify-center gap-3">
-                            {renderQuantity(item, 'w-24 [&_.ant-input-number-input]:text-center', 'shrink-0 text-sm font-medium text-gray-600')}
+                            {renderQuantity(item, 'w-24 [&_.ant-input]:text-center', 'shrink-0 text-sm font-medium text-gray-600')}
                         </div>
                         <div className="mt-4 flex items-end justify-between gap-3 border-t border-gray-100 pt-3">
                             <div className="text-xs text-gray-500">
