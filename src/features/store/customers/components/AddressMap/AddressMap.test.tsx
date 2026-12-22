@@ -5,7 +5,11 @@ import { loadGoogleMaps } from '@/utils/googleMaps';
 
 vi.mock('@/utils/googleMaps', () => ({ loadGoogleMaps: vi.fn() }));
 
-const marker = { setPosition: vi.fn(), setDraggable: vi.fn(), getPosition: vi.fn(() => null) };
+const marker = {
+    setPosition: vi.fn(),
+    setDraggable: vi.fn(),
+    getPosition: vi.fn<() => { lat: () => number; lng: () => number } | null>(() => null),
+};
 const map = { fitBounds: vi.fn(), setCenter: vi.fn(), setZoom: vi.fn() };
 const maps = {
     Map: vi.fn(function Map() { return map; }), Marker: vi.fn(function Marker() { return marker; }),
@@ -13,7 +17,19 @@ const maps = {
     geometry: { encoding: { decodePath: vi.fn() } }, event: { addListener: vi.fn() },
 };
 
-beforeEach(() => { vi.clearAllMocks(); vi.mocked(loadGoogleMaps).mockResolvedValue(maps); });
+type RegisteredListener = { event: string; handler: (event?: unknown) => void; remove: ReturnType<typeof vi.fn> };
+let listeners: RegisteredListener[];
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    listeners = [];
+    vi.mocked(loadGoogleMaps).mockResolvedValue(maps);
+    maps.event.addListener.mockImplementation((_instance, event, handler) => {
+        const listener = { event, handler, remove: vi.fn() };
+        listeners.push(listener);
+        return listener;
+    });
+});
 
 test('renders Google Maps and a draggable marker in the address form', async () => {
     render(<AddressMap latitude={-32.8895} longitude={-68.8458} onCoordinatesChange={vi.fn()} />);
@@ -37,15 +53,11 @@ test('normalizes numeric coordinate strings before creating a marker', async () 
 
 test('allows selecting a manual point when there is no marker yet', async () => {
     const onCoordinatesChange = vi.fn();
-    let clickHandler: ((event?: unknown) => void) | undefined;
-    maps.event.addListener.mockImplementation((_instance, event, handler) => {
-        if (event === 'click') clickHandler = handler;
-    });
 
     render(<AddressMap latitude={null} longitude={null} onCoordinatesChange={onCoordinatesChange} />);
-    await waitFor(() => expect(clickHandler).toBeDefined());
+    await waitFor(() => expect(listeners.some((listener) => listener.event === 'click')).toBe(true));
 
-    clickHandler?.({ latLng: { lat: () => -32.9449285, lng: () => -68.8407279 } });
+    listeners.find((listener) => listener.event === 'click')?.handler({ latLng: { lat: () => -32.9449285, lng: () => -68.8407279 } });
 
     expect(onCoordinatesChange).toHaveBeenCalledWith(-32.9449285, -68.8407279);
     expect(maps.Marker).toHaveBeenCalledWith(expect.objectContaining({
@@ -76,7 +88,45 @@ test('updates the map and marker when a different saved address is selected', as
 
     rerender(<AddressMap latitude={-32.9449} longitude={-68.8407} readOnly />);
 
-    await waitFor(() => expect(maps.Marker).toHaveBeenCalledWith(expect.objectContaining({ position: { lat: -32.9449, lng: -68.8407 } })));
+    await waitFor(() => expect(marker.setPosition).toHaveBeenCalledWith({ lat: -32.9449, lng: -68.8407 }));
+    expect(maps.Map).toHaveBeenCalledTimes(1);
+});
+
+test('changes map and marker interactivity without recreating the map', async () => {
+    const onCoordinatesChange = vi.fn();
+    const { rerender } = render(
+        <AddressMap latitude={-32.8895} longitude={-68.8458} onCoordinatesChange={onCoordinatesChange} />
+    );
+    await waitFor(() => expect(listeners.some((listener) => listener.event === 'click')).toBe(true));
+    const clickListener = listeners.find((listener) => listener.event === 'click');
+    const dragListener = listeners.find((listener) => listener.event === 'dragend');
+    marker.getPosition.mockReturnValue({ lat: () => -32.9449, lng: () => -68.8407 });
+
+    rerender(<AddressMap latitude={-32.8895} longitude={-68.8458} onCoordinatesChange={onCoordinatesChange} readOnly />);
+
+    await waitFor(() => expect(marker.setDraggable).toHaveBeenCalledWith(false));
+    clickListener?.handler({ latLng: { lat: () => -32.9449, lng: () => -68.8407 } });
+    dragListener?.handler();
+    expect(onCoordinatesChange).not.toHaveBeenCalled();
+    expect(maps.Map).toHaveBeenCalledTimes(1);
+    expect(listeners.filter((listener) => listener.event === 'click')).toHaveLength(1);
+
+    rerender(<AddressMap latitude={-32.8895} longitude={-68.8458} onCoordinatesChange={onCoordinatesChange} readOnly={false} />);
+
+    await waitFor(() => expect(marker.setDraggable).toHaveBeenCalledWith(true));
+    clickListener?.handler({ latLng: { lat: () => -32.9449, lng: () => -68.8407 } });
+    expect(onCoordinatesChange).toHaveBeenCalledWith(-32.9449, -68.8407);
+    expect(maps.Map).toHaveBeenCalledTimes(1);
+    expect(listeners.filter((listener) => listener.event === 'click')).toHaveLength(1);
+});
+
+test('releases map and marker listeners on unmount', async () => {
+    const { unmount } = render(<AddressMap latitude={-32.8895} longitude={-68.8458} />);
+    await waitFor(() => expect(listeners).toHaveLength(2));
+
+    unmount();
+
+    expect(listeners.every((listener) => listener.remove.mock.calls.length === 1)).toBe(true);
 });
 
 test('shows a fallback when Google Maps fails to load', async () => {
